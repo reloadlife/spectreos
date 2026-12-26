@@ -632,7 +632,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "libbhoo"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "bytemuck",
  "fancy-regex",
@@ -1424,7 +1424,7 @@ dependencies = [
 
 [[package]]
 name = "spectre-keyboard"
-version = "0.4.2"
+version = "0.5.0"
 dependencies = [
  "libbhoo",
  "libc",
