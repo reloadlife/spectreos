@@ -3258,3 +3258,38 @@ fn opening_drawer_interrupts_app_close() {
     );
     assert!(demo.drawer_open);
 }
+
+#[test]
+fn metro_home_opens_notifications_drawer_and_settings_from_touch() {
+    let mut ui = Ui::default();
+    let mut demo = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+    demo.sys.metro_launcher = true;
+    let touch = PointerKind::Touch;
+    let tap = |ui: &mut Ui, demo: &mut LauncherDemo, when, point| {
+        step(ui, demo, when, Some(point), true, false, touch);
+        step(ui, demo, when + 0.05, Some(point), false, true, touch);
+    };
+
+    step(&mut ui, &mut demo, 0.0, None, false, false, touch);
+    tap(&mut ui, &mut demo, 0.1, [90.0, 100.0]);
+    assert_eq!(demo.shade_stage, 1);
+    demo.shade_stage = 0;
+    demo.shade_anim.snap(0.0);
+
+    tap(&mut ui, &mut demo, 0.7, [330.0, 100.0]);
+    assert!(demo.drawer_open);
+    demo.drawer_open = false;
+    demo.drawer_anim.snap(0.0);
+
+    let origin = demo
+        .find_home_or_dock_icon_rect(AppId::Settings, demo.last_phone_rect, 31.0, 44.0)
+        .expect("Metro Settings tile");
+    let point = [origin.x + origin.width / 2.0, origin.y + origin.height / 2.0];
+    step(&mut ui, &mut demo, 1.2, None, false, false, touch);
+    tap(&mut ui, &mut demo, 1.3, point);
+    assert_eq!(demo.mode, ShellMode::Fullscreen(AppId::Settings));
+    assert!(matches!(
+        demo.app_transition,
+        AppTransition::Opening { app: AppId::Settings, from_icon: true, .. }
+    ));
+}

@@ -285,6 +285,13 @@ const SEARCH_INDEX: &[SearchIndexEntry] = &[
         target: || SettingsPage::Notifications,
     },
     SearchIndexEntry {
+        title: "Home launcher",
+        summary: Some("Choose Wisp or Metro tiles"),
+        breadcrumb: "Display",
+        keywords: "home launcher start screen metro tiles windows phone",
+        target: || SettingsPage::Display,
+    },
+    SearchIndexEntry {
         title: "Dark theme",
         summary: Some("Use dark background across system UI"),
         breadcrumb: "Display",
@@ -2999,6 +3006,11 @@ impl SettingsApp {
                         paint_pref_switch(f, id_base + 325, Rect { x, y, width: w, height: 60.0 }, "Do Not Disturb", Some(if sys.dnd_enabled { "On" } else { "Off" }), &mut sys.dnd_enabled, p);
                     }
                     SettingsPage::Display => {
+                        let launcher = if sys.metro_launcher { "Metro tiles (Windows Phone style)" } else { "Wisp launcher" };
+                        if paint_pref_row(f, id_base + 337, Rect { x, y, width: w, height: 64.0 }, "Home launcher", launcher, p) {
+                            sys.metro_launcher = !sys.metro_launcher;
+                        }
+                        y += 66.0;
                         f.paint_system_icon(Rect { x: x + 6.0, y: y + 1.0, width: 20.0, height: 20.0 }, SystemIcon::Sun, p.primary);
                         f.styled_text(Rect { x: x + 34.0, y, width: w - 88.0, height: 22.0 }, "Brightness level", p.on_surface, text_style(15.0, 500, 0));
                         f.styled_text(Rect { x: x + w - 50.0, y, width: 44.0, height: 22.0 }, &format!("{}%", (sys.brightness * 100.0).round() as u32), p.on_surface_variant, text_style(13.0, 400, 2));
@@ -4354,6 +4366,7 @@ fn settings_fingerprint(s: &SystemState) -> u64 {
     mix(s.show_battery_pct as u64);
     mix(s.nav_mode as u64);
     mix(s.recents_animation as u64);
+    mix(s.metro_launcher as u64);
     mix(s.clock_pos as u64);
     mix(s.double_tap_sleep as u64);
     mix(s.torch_power_longpress as u64);

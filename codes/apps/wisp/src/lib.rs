@@ -18,6 +18,7 @@ mod apps;
 #[cfg(feature = "compositor")]
 mod viewfinder;
 mod home_layout;
+mod metro_home;
 mod icons;
 mod settings_apps;
 use home_layout::{HomeApp, HomeCell, HomeLayout};
@@ -1166,6 +1167,7 @@ pub struct LauncherDemo<E: EmbeddedApps = NoopEmbeddedApps> {
     home_icon_pages: Vec<usize>,
     home_page: usize,
     home_page_count: usize,
+    metro_notification_cycle: bhoo::systems::metro::live::Cycle,
     home_page_anim: Anim,
     home_page_line_hold_until: f64,
     home_reorder_anim: Anim,
@@ -1514,6 +1516,7 @@ impl<E: EmbeddedApps> Default for LauncherDemo<E> {
             home_icon_pages: vec![0; 6],
             home_page: 0,
             home_page_count: 1,
+            metro_notification_cycle: Default::default(),
             home_page_anim: Anim::at(0.0),
             home_page_line_hold_until: 0.0,
             home_reorder_anim: Anim::at(0.0),
@@ -4027,6 +4030,11 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         status_h: f32,
         nav_h: f32,
     ) -> Option<Rect> {
+        if self.sys.metro_launcher {
+            return self.metro_tiles(phone, status_h, nav_h)
+                .into_iter()
+                .find_map(|(app, rect)| (&app == shortcut).then_some(rect));
+        }
         let dock_h = 84.0;
         let dock_y = phone.y + phone.height - nav_h - dock_h - 4.0;
         let dock_slots = self.visible_dock_slots();
@@ -5714,6 +5722,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 );
             }
 
+            if self.sys.metro_launcher {
+                return (PressContext::HomeBlank, ActiveGesture::None);
+            }
+
             // Plain Home screen: icons, dock icons, or blank workspace
             for &(ws_idx, rect, cell_center) in &self.last_home_icon_rects {
                 if rect.contains(pt) {
@@ -5881,7 +5893,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 // Long-press check on Home screen before slop is exceeded
                 if self.gesture == ActiveGesture::None {
                     match self.press_ctx {
-                        PressContext::HomeBlank => {
+                        PressContext::HomeBlank if !self.sys.metro_launcher => {
                             if !self.long_press_fired && dist < 14.0 {
                                 if now - self.press_time >= 0.36 {
                                     self.long_press_fired = true;
@@ -5917,7 +5929,8 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                                 suppress_child_input = true;
                             }
                         }
-                        PressContext::DrawerBody { .. } if self.pressed_drawer_icon.is_some() => {
+                        PressContext::DrawerBody { .. }
+                            if !self.sys.metro_launcher && self.pressed_drawer_icon.is_some() => {
                             if !self.long_press_fired && dist < TOUCH_SLOP {
                                 if now - self.press_time >= 0.36 {
                                     self.long_press_fired = true;
@@ -6154,7 +6167,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                                     anchor_y,
                                     span: shade_span,
                                 };
-                            } else if dx.abs() > dy.abs() * 1.05 {
+                            } else if !self.sys.metro_launcher && dx.abs() > dy.abs() * 1.05 {
                                 self.gesture = ActiveGesture::HomePageSwipe {
                                     start_page: self.home_page_anim.value,
                                     anchor_x,
@@ -6650,6 +6663,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 && !was_long_press
                 && active == ActiveGesture::None
                 && matches!(prev_press_ctx, PressContext::HomeBlank)
+                && !self.sys.metro_launcher
                 && self.home_popup == HomePopup::None
             {
                 let nx = (self.press_origin[0] - phone.x) / phone.width.max(1.0);
@@ -10234,6 +10248,22 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         paint_wallpaper: bool,
         ext_alpha: f32,
     ) {
+        if self.sys.metro_launcher
+            && self.launcher_sub == LauncherSub::None
+            && self.wallpaper_launch_origin.is_none()
+        {
+            self.last_home_icon_rects.clear();
+            self.last_dock_icon_rects.clear();
+            self.last_ws_widget_rects.clear();
+            self.render_metro_home(f, phone, status_h, nav_h, now, hidden_app, ext_alpha);
+            if self.drawer_anim.value > 0.005 || self.drawer_open {
+                self.render_app_drawer(f, phone, status_h, nav_h, pointer, now);
+            }
+            if let Some(win) = self.freeform {
+                self.render_freeform_window(f, phone, status_h, nav_h, win, pointer, now, gmail_text);
+            }
+            return;
+        }
         let p = self.sys.palette();
         let drawer_occludes_home = self.drawer_anim.value >= 0.35
             && p.settings_bg.3 == 255
