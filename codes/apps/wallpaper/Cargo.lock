@@ -350,6 +350,7 @@ dependencies = [
  "fancy-regex",
  "glow",
  "harfrust",
+ "png",
  "regex",
  "skrifa",
  "unicode-bidi",
