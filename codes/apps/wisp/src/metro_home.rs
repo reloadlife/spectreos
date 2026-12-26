@@ -63,7 +63,6 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         status: f32,
         nav: f32,
         now: f64,
-        hidden: Option<AppId>,
         alpha: f32,
     ) {
         let palette = self.sys.palette();
@@ -196,18 +195,18 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
 
             for (index, (app, rect)) in self.metro_tiles(phone, status, nav).into_iter().enumerate()
             {
-                if matches!(app, HomeApp::Builtin(id) if hidden == Some(id))
-                    || self.returning_desktop_icon(&app)
-                {
-                    continue;
-                }
+                let selected = match self.app_transition {
+                    AppTransition::Opening { app: id, .. } => app == HomeApp::Builtin(id),
+                    AppTransition::OpeningDesktop { origin, .. } => origin == rect,
+                    _ => false,
+                };
                 let name = self.home_shortcut_name(&app).to_owned();
                 let response =
                     f.target(TILE_ID + 2 + index as u64, rect, &name, true, Role::Button);
                 let pose = if animate {
                     if let Some(age) = age {
                         let fraction = ((rect.y - phone.y) / phone.height.max(1.0)).clamp(0.0, 1.0);
-                        motion::tile_wave(age, fraction, returning, false)
+                        motion::tile_wave(age, fraction, returning, selected)
                     } else if response.pressed {
                         motion::tile_press(1.0)
                     } else {

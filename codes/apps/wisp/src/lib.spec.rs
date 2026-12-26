@@ -3353,3 +3353,50 @@ fn metro_pull_tracks_finger_and_notification_opens_app() {
     step(&mut ui, &mut shell, 1.05, Some(point), false, true, touch);
     assert!(matches!(shell.app_transition, AppTransition::Opening { from_shade: true, .. }));
 }
+
+#[test]
+fn metro_list_launch_settings_navigation_and_return() {
+    let mut ui = Ui::default();
+    let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+    shell.sys.metro_launcher = true;
+    shell.drawer_open = true;
+    shell.drawer_anim.snap(1.);
+    let touch = PointerKind::Touch;
+    let tap = |ui: &mut Ui, shell: &mut LauncherDemo, label: &str, time: f64| {
+        let bounds = ui.semantics().iter().find(|node| node.label.as_ref() == label && node.enabled)
+            .unwrap_or_else(|| panic!("missing {label}")).bounds;
+        let point = [bounds.x + bounds.width * 0.5, bounds.y + bounds.height * 0.5];
+        step(ui, shell, time, Some(point), true, false, touch);
+        step(ui, shell, time + 0.05, Some(point), false, true, touch);
+    };
+    step(&mut ui, &mut shell, 0., None, false, false, touch);
+    let rows = &shell.last_drawer_icon_rects;
+    assert_eq!(rows[0].1.x, rows[1].1.x);
+    assert!(rows[1].1.y > rows[0].1.y);
+    shell.drawer_search = "settings".into();
+    step(&mut ui, &mut shell, 0.1, None, false, false, touch);
+    tap(&mut ui, &mut shell, "Settings", 0.2);
+    assert_eq!(shell.mode, ShellMode::Fullscreen(AppId::Settings));
+    step(&mut ui, &mut shell, 0.45, None, false, false, touch);
+    assert!(matches!(shell.app_transition, AppTransition::Opening { duration, .. }
+        if duration == metro_launch::OPEN_SECONDS));
+    step(&mut ui, &mut shell, 0.9, None, false, false, touch);
+    tap(&mut ui, &mut shell, "Network & internet", 1.);
+    step(&mut ui, &mut shell, 1.15, None, false, false, touch);
+    step(&mut ui, &mut shell, 1.4, None, false, false, touch);
+    assert_eq!(shell.settings_app.current_page(), settings::SettingsPage::Network);
+    tap(&mut ui, &mut shell, "Navigate up", 1.5);
+    step(&mut ui, &mut shell, 1.9, None, false, false, touch);
+    tap(&mut ui, &mut shell, "Search settings", 2.);
+    step(&mut ui, &mut shell, 2.4, None, false, false, touch);
+    assert_eq!(shell.settings_app.current_page(), settings::SettingsPage::Search);
+    shell.go_back(2.5);
+    step(&mut ui, &mut shell, 2.9, None, false, false, touch);
+    shell.go_home(3.);
+    step(&mut ui, &mut shell, 3.03, None, false, false, touch);
+    assert!(matches!(shell.app_transition, AppTransition::Closing { duration, .. }
+        if duration == metro_launch::RETURN_SECONDS));
+    step(&mut ui, &mut shell, 4., None, false, false, touch);
+    assert!(matches!(shell.app_transition, AppTransition::None));
+    assert_eq!(shell.mode, ShellMode::Home);
+}

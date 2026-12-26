@@ -19,6 +19,7 @@ mod apps;
 mod viewfinder;
 mod home_layout;
 mod metro_home;
+mod metro_launch;
 mod metro_center;
 mod icons;
 mod settings_apps;
@@ -3348,6 +3349,11 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 self.mode = ShellMode::Fullscreen(AppId::Settings);
                 self.app_anim.snap(1.0);
             }
+            "settings_display" => {
+                self.mode = ShellMode::Fullscreen(AppId::Settings);
+                self.app_anim.snap(1.0);
+                self.settings_app.set_subpage_preview(settings::SettingsPage::Display, 0.0);
+            }
             "settings_scrolled" => {
                 self.mode = ShellMode::Fullscreen(AppId::Settings);
                 self.app_anim.snap(1.0);
@@ -4223,6 +4229,8 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             let start_rect = origin.unwrap_or_else(|| self.default_launch_origin());
             let base_dur = if from_shade {
                 0.30
+            } else if self.sys.metro_launcher {
+                metro_launch::OPEN_SECONDS
             } else if app == AppId::Settings && from_icon {
                 0.46
             } else {
@@ -4423,7 +4431,9 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 from_icon: origin.is_some() && !from_overview,
                 from_overview,
                 start: now,
-                duration: (if from_overview { 0.34 } else { 0.36 }) * scale,
+                duration: (if from_overview { 0.34 } else if self.sys.metro_launcher {
+                    metro_launch::OPEN_SECONDS
+                } else { 0.36 }) * scale,
             }
         } else {
             AppTransition::None
@@ -4638,7 +4648,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 from_rad,
                 target_icon,
                 start: now,
-                duration: 0.34 * f64::from(scale),
+                duration: (if self.sys.metro_launcher { metro_launch::RETURN_SECONDS } else { 0.34 }) * f64::from(scale),
             };
         } else if let Some(app) = closing_app
             && scale > 0.01
@@ -4657,7 +4667,9 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 target_icon,
                 themed_icon: self.sys.themed_icons,
                 start: now,
-                duration: if app == AppId::Settings && target_icon.is_some() {
+                duration: if self.sys.metro_launcher {
+                    metro_launch::RETURN_SECONDS
+                } else if app == AppId::Settings && target_icon.is_some() {
                     SETTINGS_RETURN_SECONDS
                 } else {
                     0.34
@@ -8829,6 +8841,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
     fn app_backdrop_color(&self, app: AppId) -> Color {
         let p = self.sys.palette();
         match app {
+            AppId::Settings if self.sys.metro_launcher => self.sys.settings_palette().settings_bg,
             AppId::Contacts => Color(0x2E, 0x4A, 0x7D, 255),
             AppId::Clock => Color(0x19, 0x19, 0x1D, 255),
             AppId::Camera => Color(0x0E, 0x0F, 0x12, 255),
@@ -9124,6 +9137,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         gmail_text: &mut String,
         hidden_home_app: Option<AppId>,
     ) {
+        if self.sys.metro_launcher {
+            self.metro_launch(f, target, phone, app_rect, raw_t, false, now, gmail_text);
+            return;
+        }
         let p = self.sys.palette();
         let settings_icon_launch =
             matches!(target, LaunchTarget::Builtin(AppId::Settings)) && from_icon;
@@ -9323,6 +9340,15 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         now: f64,
         gmail_text: &mut String,
     ) {
+        if self.sys.metro_launcher {
+            let app_rect = Rect {
+                y: phone.y + status_h,
+                height: (phone.height - status_h - nav_h).max(0.),
+                ..phone
+            };
+            self.metro_return(f, LaunchTarget::Desktop(idx), phone, app_rect, t, now, gmail_text);
+            return;
+        }
         let p = self.sys.palette();
         let progress = cubic_bezier(0.18, 0.0, 0.30, 1.0, t);
         let zoom = lerp(1.05, 1.0, progress);
@@ -9427,6 +9453,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         gmail_text: &mut String,
         hidden_home_app: Option<AppId>,
     ) {
+        if self.sys.metro_launcher {
+            self.metro_return(f, LaunchTarget::Builtin(app), phone, app_rect, raw_t, now, gmail_text);
+            return;
+        }
         let p = self.sys.palette();
         let settings_icon_return = app == AppId::Settings && target_icon.is_some();
         let morph_t = if settings_icon_return {
@@ -9658,6 +9688,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         app_rect: Rect,
         gmail_text: &mut String,
     ) {
+        if self.sys.metro_launcher {
+            self.metro_launch(f, LaunchTarget::Builtin(app), phone, app_rect, raw_t, true, f.time(), gmail_text);
+            return;
+        }
         let p = self.sys.palette();
         let (e, x_progress) = if shade_tile.is_some() {
             motion::android_launch_progress(raw_t)
@@ -10302,7 +10336,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 f.paint_rect(phone, 0.0, bhoo::systems::metro::BLACK);
                 f.push_transform(pivot, [0.0; 2], [panel.backdrop_scale(); 2], 0.0);
             }
-            self.render_metro_home(f, phone, status_h, nav_h, now, hidden_app, ext_alpha);
+            // The opaque app list owns the entire screen, including tap targets.
+            if self.drawer_anim.value < 1.0 {
+                self.render_metro_home(f, phone, status_h, nav_h, now, ext_alpha);
+            }
             if pulling {
                 f.pop_transform();
             }
@@ -11520,11 +11557,26 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         pointer: Option<[f32; 2]>,
         now: f64,
     ) {
-        let p = self.sys.palette();
+        let p = self.sys.settings_palette();
+        let metro = self.sys.metro_launcher;
+        let departure = if metro && !f.reduced_motion() {
+            match self.app_transition {
+                AppTransition::Opening { start, origin, .. }
+                | AppTransition::OpeningDesktop { start, origin, .. } => {
+                    let age = (now - start) as f32 * 1000. / self.sys.anim_scale().max(0.01);
+                    let row = (origin.y - phone.y) / phone.height.max(1.);
+                    Some((origin, bhoo::systems::metro::motion::ListExit::new(age, row)))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         let prog = self.drawer_anim.value.clamp(0.0, 1.0);
-        let sheet_dy = (1.0 - prog) * phone.height * 0.28;
+        let sheet_dy = if metro { 0. } else { (1.0 - prog) * phone.height * 0.28 };
+        let sheet_dx = if metro { (1. - prog) * phone.width } else { 0. };
         self.last_drawer_icon_rects.clear();
-        let top_rad = lerp(24.0, 0.0, smoothstep(0.65, 1.0, prog));
+        let top_rad = if metro { 0. } else { lerp(24.0, 0.0, smoothstep(0.65, 1.0, prog)) };
         let bg_alpha = smoothstep(0.0, 0.35, prog);
         let content_alpha = smoothstep(0.18, 0.62, prog);
 
@@ -11537,7 +11589,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             return;
         }
 
-        f.push_transform([phone.x, phone.y], [0.0, sheet_dy], [1.0, 1.0], 0.0);
+        f.push_transform([phone.x, phone.y], [sheet_dx, sheet_dy], [1.0, 1.0], 0.0);
         if content_alpha < 0.999 {
             f.push_layer(phone, content_alpha);
         }
@@ -11552,7 +11604,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             width: phone.width - 28.0,
             height: 48.0,
         };
-        f.paint_rect(search_r, 24.0, p.surface_container);
+        f.paint_rect(search_r, if metro { 0. } else { 24. }, p.surface_container);
         paint_sys_icon(
             f,
             Rect {
@@ -11750,9 +11802,9 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             na.to_ascii_lowercase().cmp(&nb.to_ascii_lowercase())
         });
 
-        let cols = 5_usize;
+        let cols = if metro { 1_usize } else { 5 };
         let cell_w = grid_area.width / cols as f32;
-        let cell_h = 98.0;
+        let cell_h = if metro { 62. } else { 98. };
         let rows = drawer_items.len().div_ceil(cols);
         let content_h = (rows as f32 * cell_h + 32.0).max(grid_area.height);
         let max_s = (content_h - grid_area.height).max(0.0);
@@ -11790,7 +11842,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                         text_style(13.0, 400, 1),
                     );
                 } else {
-                    let icon_sz = (cell_w * 0.68).clamp(42.0, 52.0);
+                    let icon_sz = if metro { 46. } else { (cell_w * 0.68).clamp(42.0, 52.0) };
                     for (i, item) in drawer_items.iter().enumerate() {
                         let c = i % cols;
                         let r = i / cols;
@@ -11806,7 +11858,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                             continue;
                         }
                         let ir = Rect {
-                            x: cell.x + (cell.width - icon_sz) * 0.5,
+                            x: cell.x + if metro { 8. } else { (cell.width - icon_sz) * 0.5 },
                             y: cell.y + 8.0,
                             width: icon_sz,
                             height: icon_sz,
@@ -11816,9 +11868,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                             DrawerItem::Desktop { id, .. } => HomeApp::Desktop(id.clone()),
                         };
                         let mut hit = cell.intersect(grid_area);
+                        hit.x += sheet_dx;
                         hit.y += sheet_dy;
                         hit = hit.intersect(phone);
-                        let center = [ir.x + ir.width * 0.5, ir.y + ir.height * 0.5 + sheet_dy];
+                        let center = [ir.x + ir.width * 0.5 + sheet_dx, ir.y + ir.height * 0.5 + sheet_dy];
                         let held = self.long_press_fired
                             && self
                                 .pressed_drawer_icon
@@ -11827,6 +11880,22 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                         if hit.width > 0.0 && hit.height > 0.0 {
                             self.last_drawer_icon_rects.push((app_key, hit, center));
                         }
+                        if metro {
+                            let name = match item {
+                                DrawerItem::Builtin(app) => app.name(),
+                                DrawerItem::Desktop { name, .. } => name.as_str(),
+                            };
+                            if let Some((origin, exit)) = &departure {
+                                let row = (cell.y - phone.y) / phone.height.max(1.);
+                                let pose = exit.row(row, (origin.y - ir.y).abs() < 1.);
+                                f.push_transform([cell.x, cell.y + cell.height * 0.5], [0.; 2], [pose.scale; 2], 0.);
+                                f.push_layer(cell, pose.alpha);
+                            }
+                            f.paint_rect(ir, 0., p.primary);
+                            let label = Rect { x: cell.x + 68., width: (cell.width - 80.).max(0.), ..cell };
+                            f.styled_text(label, name, p.on_surface, text_style(21., 300, 0));
+                        }
+                        let icon_rect = if metro { ir.inset(6.) } else { ir };
                         match item {
                             DrawerItem::Builtin(app) => {
                                 let app = *app;
@@ -11840,7 +11909,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                                 icons::paint_styled_app_icon(
                                     self.clock,
                                     f,
-                                    ir.inset(if held {
+                                    icon_rect.inset(if held {
                                         3.5
                                     } else if resp.pressed {
                                         2.0
@@ -11852,7 +11921,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                                     &p,
                                     self.sys.icon_shape,
                                 );
-                                if self.sys.show_drawer_labels {
+                                if !metro && self.sys.show_drawer_labels {
                                     f.styled_text(
                                         Rect {
                                             x: cell.x - 2.0,
@@ -11890,7 +11959,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                                 });
                                 freedesktop::paint_desktop_app_icon(
                                     f,
-                                    ir.inset(if held {
+                                    icon_rect.inset(if held {
                                         3.5
                                     } else if resp.pressed {
                                         2.0
@@ -11902,7 +11971,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                                     icon_img.as_ref(),
                                     &p,
                                 );
-                                if self.sys.show_drawer_labels {
+                                if !metro && self.sys.show_drawer_labels {
                                     f.styled_text(
                                         Rect {
                                             x: cell.x - 2.0,
@@ -11922,6 +11991,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                                     clicked_desktop = Some((*idx, ir));
                                 }
                             }
+                        }
+                        if departure.is_some() {
+                            f.pop_layer();
+                            f.pop_transform();
                         }
                     }
                 }

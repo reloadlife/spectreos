@@ -365,6 +365,7 @@ impl DeviceRuntimeInfo {
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
+    pub metro: bool,
     pub primary: Color,
     pub primary_dark: Color,
     pub on_primary: Color,
@@ -725,6 +726,7 @@ impl SystemState {
                     ),
                 };
             Palette {
+                metro: false,
                 primary,
                 primary_dark,
                 on_primary,
@@ -772,6 +774,7 @@ impl SystemState {
                     ),
                 };
             Palette {
+                metro: false,
                 primary,
                 primary_dark,
                 on_primary: Color(0xFF, 0xFF, 0xFF, 255),
@@ -803,6 +806,24 @@ impl SystemState {
             palette.on_primary_container = if self.dark_theme { blend(255, 0.28) } else { blend(0, 0.31) };
         }
         palette
+    }
+
+    /// Settings has its own Metro surfaces. Other apps keep their palettes.
+    pub fn settings_palette(&self) -> Palette {
+        use bhoo::systems::metro::{BLACK, WHITE, BLUE, MUTED};
+        let mut p = self.palette();
+        if self.metro_launcher {
+            p.metro = true;
+            p.settings_bg = if p.dark { BLACK } else { WHITE };
+            p.on_surface = if p.dark { WHITE } else { BLACK };
+            p.on_surface_variant = if p.dark { MUTED } else { Color(80, 80, 80, 255) };
+            p.primary = if p.dark { BLUE } else { Color(30, 78, 186, 255) };
+            p.on_primary = WHITE;
+            p.surface_container = if p.dark { Color(55, 55, 55, 255) } else { Color(220, 220, 220, 255) };
+            p.card_pure = p.surface_container;
+            p.card_elevated = p.surface_container;
+        }
+        p
     }
 
     pub fn grid_dims(&self) -> (usize, usize) {
