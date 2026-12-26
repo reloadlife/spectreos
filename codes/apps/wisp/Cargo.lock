@@ -3121,6 +3121,8 @@ name = "spectre-settings"
 version = "0.6.2"
 dependencies = [
  "libbhoo",
+ "qrcodegen",
+ "zeroize",
 ]
 
 [[package]]
@@ -4143,7 +4145,6 @@ dependencies = [
  "libc",
  "openh264",
  "png",
- "qrcodegen",
  "resvg",
  "serde",
  "serde_json",
@@ -4157,7 +4158,6 @@ dependencies = [
  "wayland-client",
  "wayland-egl",
  "wayland-protocols",
- "zeroize",
 ]
 
 [[package]]

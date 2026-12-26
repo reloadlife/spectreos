@@ -6,6 +6,7 @@
 //! over D-Bus for live notification testing.
 
 mod install_confirm;
+mod wifi_host;
 
 use bhoo::{
     Color, Rect,
@@ -182,6 +183,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut sys = SystemState::default();
     let device = DeviceRuntimeInfo::probe();
+    let mut wifi = wifi_host::WifiHost::new(!manager && std::env::var_os("BHOO_CAPTURE").is_none());
     let mut app = if manager {
         SettingsApp::shiraz_manager()
     } else {
@@ -240,6 +242,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 f.wake_at(last_shiraz_poll + 0.75);
             }
 
+            let foreground = !f.input().blurred;
+            if !foreground {
+                app.clear_wifi_share(&mut sys);
+            }
+            if let Some(delay) = wifi.poll(&app.current_page(), &mut sys) {
+                f.wake_at(now + delay);
+            }
+            let radios = (sys.wifi_enabled, sys.airplane_mode);
             let vp = f.viewport();
             let pointer = f.input().pointer;
             let wall = chrono::Local::now();
@@ -253,7 +263,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 history: &history,
                 device: &device,
                 paint_app_icon: None,
-                foreground: true,
+                foreground,
             };
 
             let act = app.show(
@@ -273,7 +283,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if manager && app.current_page() == SettingsPage::Home {
                 return FrameAction::Exit;
             }
+            if radios != (sys.wifi_enabled, sys.airplane_mode) {
+                wifi.sync_radios(&sys);
+            }
             match act {
+                SettingsAction::JoinWifi(network, password) => {
+                    wifi.join(network, password);
+                    f.wake_at(now + 0.1);
+                }
+                SettingsAction::ManageWifi(network, op) => {
+                    wifi.manage(network, op);
+                    f.wake_at(now + 0.1);
+                }
                 SettingsAction::ShowToast(msg) => {
                     toast = Some((msg, now + 2.4));
                 }

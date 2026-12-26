@@ -10,6 +10,12 @@ pub mod keypad;
 pub mod state;
 pub mod widgets;
 mod wifi;
+pub mod wifi_service;
+#[cfg(feature = "nmcli")]
+#[doc(hidden)]
+pub mod linux;
+#[cfg(feature = "nmcli")]
+pub mod wifi_nmcli;
 mod time_zone;
 mod device_name;
 mod fingerprint;

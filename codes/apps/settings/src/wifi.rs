@@ -6,6 +6,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_SHARE: AtomicU64 = AtomicU64::new(1);
 
+// Opt-in, one sample per widget per process. Report only control geometry and
+// availability, never network names, addresses, QR contents or text input.
+fn profile_wifi() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("SPECTRE_SETTINGS_PROFILE_WIFI").as_deref() == Ok("1"))
+}
+
 #[derive(Default, PartialEq, Eq)]
 enum Panel {
     #[default]
@@ -75,6 +82,19 @@ pub(super) fn row(
     state: &str,
     p: &Palette,
 ) -> bool {
+    if n.connected && profile_wifi() {
+        static ROW: std::sync::Once = std::sync::Once::new();
+        ROW.call_once(|| {
+            let vp = f.viewport();
+            eprintln!(
+                "settings-wifi-row center={:.0},{:.0} viewport={:.0},{:.0}",
+                r.x + r.width / 2.,
+                r.y + r.height / 2.,
+                vp.width,
+                vp.height
+            );
+        });
+    }
     let signal = if n.link.device.is_empty() && n.signal == 0 {
         String::new()
     } else {
@@ -511,7 +531,7 @@ impl WifiPanel {
         f.paint_rect(group, 24., p.surface_container);
         let section = w / 3.;
         let simulated = sys.wifi_simulated;
-        for (i, label, icon, enabled) in [
+        let actions = [
             (
                 0,
                 "Forget",
@@ -525,7 +545,20 @@ impl WifiPanel {
                 connected && (saved || simulated),
             ),
             (2, "Share", SystemIcon::QrCode, saved && !simulated),
-        ] {
+        ];
+        if connected && profile_wifi() {
+            static DETAILS: std::sync::Once = std::sync::Once::new();
+            DETAILS.call_once(|| {
+                eprintln!(
+                    "settings-wifi-details forget={} disconnect={} share={} fields={}",
+                    actions[0].3,
+                    actions[1].3,
+                    actions[2].3,
+                    details(&network).len()
+                );
+            });
+        }
+        for (i, label, icon, enabled) in actions {
             let cell = Rect {
                 x: x + i as f32 * section,
                 width: section,

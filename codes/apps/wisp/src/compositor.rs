@@ -250,6 +250,8 @@ struct ManagedWaylandApp {
     window: Window,
     has_buffer: bool,
     snapshot_current: bool,
+    /// The standalone Settings window can contain PIN and Wi-Fi QR dialogs.
+    private_window: bool,
     /// Unregistered dialogs can run in a separate process from their caller.
     previous_surface: Option<WlSurface>,
 }
@@ -1114,6 +1116,8 @@ impl XdgShellHandler for WispCompositorState {
             window,
             has_buffer,
             snapshot_current: false,
+            private_window: wl_app_id.as_deref() == Some("org.spectreos.Settings")
+                || desktop_id.as_deref() == Some("org.spectreos.Settings"),
             previous_surface,
         });
         let idx = self.wayland_apps.len() - 1;
@@ -3189,7 +3193,7 @@ impl WispCompositorState {
             self.shell.wayland_launch_frame = None;
             return;
         }
-        let Some(app) = active.filter(|app| app.has_buffer) else {
+        let Some(app) = active.filter(|app| app.has_buffer && !app.private_window) else {
             return;
         };
         let target_is_active = match self.shell.mode {
@@ -3216,7 +3220,7 @@ impl WispCompositorState {
         let Some(app) = self
             .wayland_apps
             .get(idx)
-            .filter(|app| app.has_buffer && !app.snapshot_current)
+            .filter(|app| app.has_buffer && !app.private_window && !app.snapshot_current)
         else {
             return;
         };
@@ -3267,7 +3271,7 @@ impl WispCompositorState {
         if let Some(window) = self
             .active_wayland_idx
             .and_then(|idx| self.wayland_apps.get(idx))
-            .filter(|app| app.has_buffer)
+            .filter(|app| app.has_buffer && !app.private_window)
             .map(|app| app.window.clone())
         {
             self.shell.wayland_shade_frame = self.capture_wayland_window(&window);
