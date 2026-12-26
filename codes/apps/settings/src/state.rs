@@ -529,6 +529,7 @@ pub struct SystemState {
     pub icon_style: usize,
     pub icon_shape: usize,
     pub font_style: usize,
+    pub emoji_font: Option<String>,
     pub wallpaper_idx: usize,
     pub show_clock_widget: bool,
     pub show_weather_widget: bool,
@@ -641,6 +642,7 @@ impl Default for SystemState {
             icon_style: 0,
             icon_shape: 0,
             font_style: 0,
+            emoji_font: None,
             wallpaper_idx: 0,
             show_clock_widget: false,
             show_weather_widget: false,
@@ -868,6 +870,7 @@ impl SystemState {
                     "icon_style={}\n",
                     "icon_shape={}\n",
                     "font_style={}\n",
+                    "emoji_font={}\n",
                     "dnd_enabled={}\n",
                     "notification_dots={}\n",
                     "lock_screen_notifs={}\n",
@@ -914,7 +917,10 @@ impl SystemState {
                 self.accent_rgb.map_or(String::new(), |[r, g, b]| format!("{r:02x}{g:02x}{b:02x}")),
                 self.wallpaper_color_slot.map_or(String::new(), |slot| slot.to_string()),
                 self.grid_idx, self.themed_icons, self.lock_shortcuts[0], self.lock_shortcuts[1],
-                self.icon_style, self.icon_shape, self.font_style,
+                self.icon_style,
+                self.icon_shape,
+                self.font_style,
+                self.emoji_font.as_deref().unwrap_or(""),
                 self.dnd_enabled,
                 self.notification_dots,
                 self.lock_screen_notifs.as_config_str(),
@@ -1001,6 +1007,10 @@ impl SystemState {
                         "icon_style" => if let Ok(value) = v.parse::<usize>() { self.icon_style = value.min(6); },
                         "icon_shape" => if let Ok(value) = v.parse::<usize>() { self.icon_shape = value.min(6); },
                         "font_style" => if let Ok(value) = v.parse::<usize>() { self.font_style = value.min(3); },
+                        "emoji_font" => {
+                            self.emoji_font = (!v.is_empty() && !v.eq_ignore_ascii_case("default"))
+                                .then(|| v.to_string());
+                        }
                         "dnd_enabled" => self.dnd_enabled = b,
                         "notification_dots" => self.notification_dots = b,
                         "lock_screen_notifs" => {
@@ -1759,6 +1769,7 @@ mod tests {
         st.shiraz_aot_enabled = true;
         st.shiraz_autostart = false;
         st.shiraz_sandbox = true;
+        st.emoji_font = Some("/home/spectre/.local/share/fonts/spectre-emoji/AppleColorEmoji.ttc".into());
         st.save_persisted_settings();
 
         let mut loaded = SystemState::default();
@@ -1768,6 +1779,15 @@ mod tests {
         assert!(loaded.shiraz_aot_enabled);
         assert!(!loaded.shiraz_autostart);
         assert!(loaded.shiraz_sandbox);
+        assert_eq!(
+            loaded.emoji_font.as_deref(),
+            Some("/home/spectre/.local/share/fonts/spectre-emoji/AppleColorEmoji.ttc")
+        );
+
+        st.emoji_font = None;
+        st.save_persisted_settings();
+        loaded.load_persisted_settings();
+        assert_eq!(loaded.emoji_font, None);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

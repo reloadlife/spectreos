@@ -403,3 +403,420 @@ impl TextMetrics {
         width + (g_count - 1).max(0) as f32 * style.letter_spacing
     }
 }
+
+/// Color table format detected inside an OpenType/TrueType emoji font.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmojiFontFormat {
+    /// Apple-style embedded PNG bitmap strikes (`sbix`).
+    Sbix,
+    /// Google/Noto-style color bitmap strikes (`CBDT`/`CBLC`).
+    Cbdt,
+    /// Vector color glyphs (`COLR`).
+    Colr,
+    /// OpenType SVG glyphs (`SVG `).
+    Svg,
+}
+
+impl EmojiFontFormat {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Sbix => "sbix",
+            Self::Cbdt => "CBDT",
+            Self::Colr => "COLR",
+            Self::Svg => "SVG",
+        }
+    }
+
+    pub const fn is_bitmap(self) -> bool {
+        matches!(self, Self::Sbix | Self::Cbdt)
+    }
+}
+
+/// Metadata inspected from a user-provided or system OpenType emoji font.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EmojiFontInfo {
+    pub family: String,
+    pub format: EmojiFontFormat,
+    pub face_index: u32,
+}
+
+fn read_be_u16(bytes: &[u8], offset: usize) -> Option<u16> {
+    let slice: [u8; 2] = bytes.get(offset..offset + 2)?.try_into().ok()?;
+    Some(u16::from_be_bytes(slice))
+}
+
+fn read_be_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+    let slice: [u8; 4] = bytes.get(offset..offset + 4)?.try_into().ok()?;
+    Some(u32::from_be_bytes(slice))
+}
+
+fn parse_sfnt_name_table(table: &[u8]) -> Option<String> {
+    let count = read_be_u16(table, 2)? as usize;
+    let string_offset = read_be_u16(table, 4)? as usize;
+    let mut best: Option<(u8, String)> = None;
+    for i in 0..count {
+        let rec = 6 + i * 12;
+        let platform_id = read_be_u16(table, rec)?;
+        let encoding_id = read_be_u16(table, rec + 2)?;
+        let language_id = read_be_u16(table, rec + 4)?;
+        let name_id = read_be_u16(table, rec + 6)?;
+        let length = read_be_u16(table, rec + 8)? as usize;
+        let offset = read_be_u16(table, rec + 10)? as usize;
+        // Name ID 16 = Typographic Family, 1 = Font Family, 4 = Full Name.
+        let id_rank = match name_id {
+            16 => 3,
+            1 => 2,
+            4 => 1,
+            _ => continue,
+        };
+        let start = string_offset.checked_add(offset)?;
+        let end = start.checked_add(length)?;
+        let raw = table.get(start..end)?;
+        let (plat_rank, decoded) = match (platform_id, encoding_id) {
+            (3, 1 | 10) | (0, _) => {
+                if raw.len() % 2 != 0 {
+                    continue;
+                }
+                let units: Vec<u16> = raw
+                    .chunks_exact(2)
+                    .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                    .collect();
+                let s = String::from_utf16_lossy(&units);
+                let lang_bonus = u8::from(language_id == 0x0409 || language_id == 0);
+                (4 + lang_bonus, s)
+            }
+            (1, 0) => {
+                let s: String = raw.iter().map(|&b| b as char).collect();
+                let lang_bonus = u8::from(language_id == 0);
+                (2 + lang_bonus, s)
+            }
+            _ => continue,
+        };
+        let cleaned = decoded.trim().trim_matches('\0').to_string();
+        if cleaned.is_empty() {
+            continue;
+        }
+        let rank = id_rank * 10 + plat_rank;
+        if best.as_ref().is_none_or(|(b, _)| rank > *b) {
+            best = Some((rank, cleaned));
+        }
+    }
+    best.map(|(_, s)| s)
+}
+
+fn is_sfnt_magic(magic: [u8; 4]) -> bool {
+    matches!(
+        &magic,
+        b"\x00\x01\x00\x00" | b"OTTO" | b"true" | b"typ1"
+    )
+}
+
+fn inspect_sfnt_face_bytes(bytes: &[u8], face_offset: usize, face_index: u32) -> Option<EmojiFontInfo> {
+    let magic: [u8; 4] = bytes.get(face_offset..face_offset + 4)?.try_into().ok()?;
+    if !is_sfnt_magic(magic) {
+        return None;
+    }
+    let num_tables = read_be_u16(bytes, face_offset + 4)? as usize;
+    if num_tables == 0 || num_tables > 512 {
+        return None;
+    }
+    let mut has_sbix = false;
+    let mut has_cbdt = false;
+    let mut has_cblc = false;
+    let mut has_colr = false;
+    let mut has_svg = false;
+    let mut name_loc: Option<(usize, usize)> = None;
+
+    for i in 0..num_tables {
+        let rec = face_offset.checked_add(12 + i * 16)?;
+        let tag = bytes.get(rec..rec + 4)?;
+        let offset = read_be_u32(bytes, rec + 8)? as usize;
+        let length = read_be_u32(bytes, rec + 12)? as usize;
+        match tag {
+            b"sbix" => has_sbix = true,
+            b"CBDT" => has_cbdt = true,
+            b"CBLC" => has_cblc = true,
+            b"COLR" => has_colr = true,
+            b"SVG " => has_svg = true,
+            b"name" => name_loc = Some((offset, length)),
+            _ => {}
+        }
+    }
+
+    let format = if has_sbix {
+        EmojiFontFormat::Sbix
+    } else if has_cbdt && has_cblc {
+        EmojiFontFormat::Cbdt
+    } else if has_colr {
+        EmojiFontFormat::Colr
+    } else if has_svg {
+        EmojiFontFormat::Svg
+    } else {
+        return None;
+    };
+
+    let family = name_loc
+        .and_then(|(off, len)| bytes.get(off..off.checked_add(len)?))
+        .and_then(parse_sfnt_name_table)
+        .unwrap_or_default();
+
+    Some(EmojiFontInfo {
+        family,
+        format,
+        face_index,
+    })
+}
+
+/// Inspect in-memory OpenType/TrueType font bytes (`.ttf`, `.otf`, `.ttc`) and return metadata
+/// if the font contains color emoji tables (`sbix`, `CBDT`/`CBLC`, `COLR`, or `SVG `).
+pub fn inspect_emoji_font_bytes(bytes: &[u8]) -> Option<EmojiFontInfo> {
+    let magic: [u8; 4] = bytes.get(0..4)?.try_into().ok()?;
+    if &magic == b"ttcf" {
+        let num_fonts = read_be_u32(bytes, 8)?.min(64);
+        let mut fallback: Option<EmojiFontInfo> = None;
+        for idx in 0..num_fonts {
+            let off = read_be_u32(bytes, 12 + idx as usize * 4)? as usize;
+            if let Some(info) = inspect_sfnt_face_bytes(bytes, off, idx) {
+                if info.format.is_bitmap() {
+                    return Some(info);
+                }
+                fallback.get_or_insert(info);
+            }
+        }
+        fallback
+    } else {
+        inspect_sfnt_face_bytes(bytes, 0, 0)
+    }
+}
+
+/// Inspect an OpenType/TrueType font file on disk without loading its entire payload into RAM.
+/// Returns `Some(EmojiFontInfo)` when the file contains color emoji tables (`sbix`, `CBDT`/`CBLC`,
+/// `COLR`, or `SVG `).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn inspect_emoji_font(path: &std::path::Path) -> Option<EmojiFontInfo> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    fn inspect_face_file(
+        file: &mut std::fs::File,
+        face_offset: u64,
+        face_index: u32,
+    ) -> Option<EmojiFontInfo> {
+        file.seek(SeekFrom::Start(face_offset)).ok()?;
+        let mut hdr = [0u8; 12];
+        file.read_exact(&mut hdr).ok()?;
+        let magic: [u8; 4] = hdr[0..4].try_into().ok()?;
+        if !is_sfnt_magic(magic) {
+            return None;
+        }
+        let num_tables = u16::from_be_bytes([hdr[4], hdr[5]]) as usize;
+        if num_tables == 0 || num_tables > 512 {
+            return None;
+        }
+        let mut dir = vec![0u8; num_tables * 16];
+        file.read_exact(&mut dir).ok()?;
+        let mut has_sbix = false;
+        let mut has_cbdt = false;
+        let mut has_cblc = false;
+        let mut has_colr = false;
+        let mut has_svg = false;
+        let mut name_loc: Option<(u64, usize)> = None;
+
+        for chunk in dir.chunks_exact(16) {
+            let tag = &chunk[0..4];
+            let offset = u32::from_be_bytes([chunk[8], chunk[9], chunk[10], chunk[11]]) as u64;
+            let length = u32::from_be_bytes([chunk[12], chunk[13], chunk[14], chunk[15]]) as usize;
+            match tag {
+                b"sbix" => has_sbix = true,
+                b"CBDT" => has_cbdt = true,
+                b"CBLC" => has_cblc = true,
+                b"COLR" => has_colr = true,
+                b"SVG " => has_svg = true,
+                b"name" if length <= 256 * 1024 => name_loc = Some((offset, length)),
+                _ => {}
+            }
+        }
+        let format = if has_sbix {
+            EmojiFontFormat::Sbix
+        } else if has_cbdt && has_cblc {
+            EmojiFontFormat::Cbdt
+        } else if has_colr {
+            EmojiFontFormat::Colr
+        } else if has_svg {
+            EmojiFontFormat::Svg
+        } else {
+            return None;
+        };
+        let family = name_loc
+            .and_then(|(off, len)| {
+                file.seek(SeekFrom::Start(off)).ok()?;
+                let mut buf = vec![0u8; len];
+                file.read_exact(&mut buf).ok()?;
+                parse_sfnt_name_table(&buf)
+            })
+            .unwrap_or_default();
+        Some(EmojiFontInfo {
+            family,
+            format,
+            face_index,
+        })
+    }
+
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut header = [0u8; 12];
+    file.read_exact(&mut header).ok()?;
+    let mut result = if &header[0..4] == b"ttcf" {
+        let num_fonts = u32::from_be_bytes([header[8], header[9], header[10], header[11]]).min(64);
+        let mut offsets_buf = vec![0u8; num_fonts as usize * 4];
+        file.read_exact(&mut offsets_buf).ok()?;
+        let mut fallback: Option<EmojiFontInfo> = None;
+        let mut picked = None;
+        for (idx, chunk) in offsets_buf.chunks_exact(4).enumerate() {
+            let off = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as u64;
+            if let Some(info) = inspect_face_file(&mut file, off, idx as u32) {
+                if info.format.is_bitmap() {
+                    picked = Some(info);
+                    break;
+                }
+                fallback.get_or_insert(info);
+            }
+        }
+        picked.or(fallback)
+    } else {
+        inspect_face_file(&mut file, 0, 0)
+    }?;
+    if result.family.is_empty() {
+        result.family = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Emoji Font")
+            .to_string();
+    }
+    Some(result)
+}
+
+/// Read the optional user-selected color emoji font path from `BHOO_EMOJI_FONT` or
+/// `~/.config/wisp/settings.conf` (`emoji_font=...`). Returns `None` for System default.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_session_emoji_font() -> Option<std::path::PathBuf> {
+    if let Some(env_path) = std::env::var_os("BHOO_EMOJI_FONT") {
+        let path = std::path::PathBuf::from(env_path);
+        if !path.as_os_str().is_empty() && path.is_file() {
+            return Some(path);
+        }
+    }
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config"))
+        })?;
+    let settings = std::fs::read_to_string(config.join("wisp/settings.conf")).ok()?;
+    let value = settings.lines().rev().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        if key.trim() == "emoji_font" {
+            Some(value.trim())
+        } else {
+            None
+        }
+    })?;
+    if value.is_empty() || value.eq_ignore_ascii_case("default") {
+        return None;
+    }
+    let path = std::path::PathBuf::from(value);
+    path.is_file().then_some(path)
+}
+
+#[cfg(test)]
+mod emoji_font_tests {
+    use super::*;
+
+    fn build_name_table_utf16(family: &str) -> Vec<u8> {
+        let mut string_bytes = Vec::new();
+        for unit in family.encode_utf16() {
+            string_bytes.extend_from_slice(&unit.to_be_bytes());
+        }
+        let mut table = Vec::new();
+        table.extend_from_slice(&0u16.to_be_bytes()); // format
+        table.extend_from_slice(&1u16.to_be_bytes()); // count
+        table.extend_from_slice(&18u16.to_be_bytes()); // stringOffset = 6 + 12
+        // NameRecord: platform 3 (Windows), encoding 1 (Unicode BMP), lang 0x0409, nameID 1
+        table.extend_from_slice(&3u16.to_be_bytes());
+        table.extend_from_slice(&1u16.to_be_bytes());
+        table.extend_from_slice(&0x0409u16.to_be_bytes());
+        table.extend_from_slice(&1u16.to_be_bytes());
+        table.extend_from_slice(&(string_bytes.len() as u16).to_be_bytes());
+        table.extend_from_slice(&0u16.to_be_bytes());
+        table.extend_from_slice(&string_bytes);
+        table
+    }
+
+    fn build_sfnt(tables: &[([u8; 4], &[u8])], base_offset: u32) -> Vec<u8> {
+        let header_len = 12 + tables.len() * 16;
+        let mut out = Vec::new();
+        out.extend_from_slice(&[0x00, 0x01, 0x00, 0x00]);
+        out.extend_from_slice(&(tables.len() as u16).to_be_bytes());
+        out.extend_from_slice(&[0u8; 6]);
+        let mut data_offset = base_offset + header_len as u32;
+        for (tag, data) in tables {
+            out.extend_from_slice(tag);
+            out.extend_from_slice(&0u32.to_be_bytes());
+            out.extend_from_slice(&data_offset.to_be_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            data_offset += data.len() as u32;
+        }
+        for (_, data) in tables {
+            out.extend_from_slice(data);
+        }
+        out
+    }
+
+    #[test]
+    fn inspects_cbdt_and_sbix_ttc_and_rejects_plain_fonts() {
+        let name_noto = build_name_table_utf16("Noto Color Emoji");
+        let noto_sfnt = build_sfnt(
+            &[
+                (*b"CBDT", b"cbdt"),
+                (*b"CBLC", b"cblc"),
+                (*b"name", &name_noto),
+            ],
+            0,
+        );
+        let info = inspect_emoji_font_bytes(&noto_sfnt).expect("CBDT emoji font");
+        assert_eq!(info.family, "Noto Color Emoji");
+        assert_eq!(info.format, EmojiFontFormat::Cbdt);
+        assert_eq!(info.face_index, 0);
+
+        let plain = build_sfnt(&[(*b"glyf", b"glyf"), (*b"name", &name_noto)], 0);
+        assert!(inspect_emoji_font_bytes(&plain).is_none());
+
+        // TTC collection where face 0 is plain and face 1 has Apple-style `sbix`.
+        let name_apple = build_name_table_utf16("Apple Color Emoji");
+        let ttc_header_len = 12 + 2 * 4;
+        let face0_off = ttc_header_len as u32;
+        let face0 = build_sfnt(&[(*b"glyf", b"glyf")], face0_off);
+        let face1_off = face0_off + face0.len() as u32;
+        let face1 = build_sfnt(
+            &[(*b"sbix", b"sbix"), (*b"name", &name_apple)],
+            face1_off,
+        );
+        let mut ttc = Vec::new();
+        ttc.extend_from_slice(b"ttcf");
+        ttc.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        ttc.extend_from_slice(&2u32.to_be_bytes());
+        ttc.extend_from_slice(&face0_off.to_be_bytes());
+        ttc.extend_from_slice(&face1_off.to_be_bytes());
+        ttc.extend_from_slice(&face0);
+        ttc.extend_from_slice(&face1);
+
+        let ttc_info = inspect_emoji_font_bytes(&ttc).expect("TTC sbix emoji font");
+        assert_eq!(ttc_info.family, "Apple Color Emoji");
+        assert_eq!(ttc_info.format, EmojiFontFormat::Sbix);
+        assert_eq!(ttc_info.face_index, 1);
+
+        let tmp = std::env::temp_dir().join(format!("bhoo-test-emoji-{}.ttc", std::process::id()));
+        std::fs::write(&tmp, &ttc).unwrap();
+        let disk_info = inspect_emoji_font(&tmp).expect("inspect from disk");
+        let _ = std::fs::remove_file(&tmp);
+        assert_eq!(disk_info, ttc_info);
+    }
+}

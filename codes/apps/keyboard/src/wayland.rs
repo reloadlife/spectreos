@@ -1346,6 +1346,10 @@ pub fn run_daemon(options: DaemonOptions) -> Result<(), String> {
                 state.system_font = font;
                 state.needs_render = true;
             }
+            let emoji_font = bhoo::load_session_emoji_font();
+            if egl_rt.renderer.set_emoji_font(emoji_font.as_deref()) {
+                state.needs_render = true;
+            }
         }
         state.render_if_ready(&mut egl_rt);
 

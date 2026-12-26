@@ -6,6 +6,7 @@
 //! - Embedded directly inside Wisp / WebAssembly hosts via `SettingsApp::show(...)`.
 
 pub mod default_apps;
+pub mod emoji_font;
 pub mod keypad;
 pub mod state;
 pub mod widgets;
@@ -87,6 +88,8 @@ pub enum SettingsPage {
     SystemMonitor,
     Sound,
     Display,
+    EmojiFont,
+    EmojiFontBrowser,
     Accessibility,
     Security,
     ScreenLock,
@@ -96,6 +99,7 @@ pub enum SettingsPage {
     Safety,
     Accounts,
     System,
+    LanguagesInput,
     DateTime,
     TimeZoneRegion(String),
     Gestures,
@@ -124,6 +128,7 @@ impl SettingsPage {
             "system-monitor" | "htop" => Self::SystemMonitor,
             "sound" | "volume" => Self::Sound,
             "display" => Self::Display,
+            "emoji" | "emoji-font" => Self::EmojiFont,
             "accessibility" => Self::Accessibility,
             "security" => Self::Security,
             "screen-lock" | "lock" => Self::ScreenLock,
@@ -133,6 +138,7 @@ impl SettingsPage {
             "safety" => Self::Safety,
             "accounts" => Self::Accounts,
             "system" => Self::System,
+            "languages" | "input" | "keyboard" => Self::LanguagesInput,
             "date-time" | "timezone" => Self::DateTime,
             "gestures" => Self::Gestures,
             "navigation" => Self::Navigation,
@@ -214,6 +220,20 @@ struct SearchIndexEntry {
 }
 
 const SEARCH_INDEX: &[SearchIndexEntry] = &[
+    SearchIndexEntry {
+        title: "Emoji font",
+        summary: Some("Choose system default or select a custom emoji font file"),
+        breadcrumb: "Emoji font",
+        keywords: "emoji font apple color sbix noto keyboard style custom ttf ttc browse select",
+        target: || SettingsPage::EmojiFont,
+    },
+    SearchIndexEntry {
+        title: "Languages & input",
+        summary: Some("Spectre Keyboard, languages, emoji font"),
+        breadcrumb: "System",
+        keywords: "languages input keyboard persian english emoji font",
+        target: || SettingsPage::LanguagesInput,
+    },
     SearchIndexEntry {
         title: "Date & time",
         summary: Some("Choose the system time zone"),
@@ -521,6 +541,13 @@ pub struct SettingsApp {
     edge_stretch: (f32, f32),
     apps_list_perf: SettingsListPerf,
     apps_subtitle_buf: String,
+    emoji_fonts: Vec<emoji_font::DiscoveredEmojiFont>,
+    emoji_fonts_loaded: bool,
+    emoji_font_error: Option<String>,
+    emoji_browser_dir: std::path::PathBuf,
+    emoji_browser_entries: Vec<emoji_font::BrowserEntry>,
+    emoji_browser_loaded: bool,
+    emoji_browser_error: Option<String>,
 }
 
 impl Default for SettingsApp {
@@ -565,6 +592,13 @@ impl Default for SettingsApp {
             edge_stretch: (1.0, 0.0),
             apps_list_perf: SettingsListPerf::default(),
             apps_subtitle_buf: String::with_capacity(64),
+            emoji_fonts: Vec::new(),
+            emoji_fonts_loaded: false,
+            emoji_font_error: None,
+            emoji_browser_dir: emoji_font::default_browse_dir(),
+            emoji_browser_entries: Vec::new(),
+            emoji_browser_loaded: false,
+            emoji_browser_error: None,
         }
     }
 }
@@ -1297,6 +1331,7 @@ impl SettingsApp {
             (Some(SettingsPage::Sound), SystemIcon::Sound, Color(0x02, 0x84, 0xC7, 255), "Sound & vibration", "Volume, vibration, Do Not Disturb".into()),
             (Some(SettingsPage::Display), SystemIcon::Display, Color(0xEA, 0x58, 0x0C, 255), "Display", disp_sub),
             (None, SystemIcon::Palette, Color(0xDB, 0x27, 0x77, 255), "Wallpaper & style", "Colors, themed icons, app grid".into()),
+            (Some(SettingsPage::EmojiFont), SystemIcon::Widgets, Color(0xF5, 0x9E, 0x0B, 255), "Emoji font", emoji_font::active_emoji_label(sys.emoji_font.as_deref())),
             (Some(SettingsPage::Accessibility), SystemIcon::Accessibility, Color(0x4F, 0x46, 0xE5, 255), "Accessibility", "Display, interaction, audio".into()),
             (Some(SettingsPage::Security), SystemIcon::Fingerprint, Color(0x05, 0x96, 0x69, 255), "Security", sec_sub),
             (Some(SettingsPage::Privacy), SystemIcon::Privacy, Color(0x25, 0x63, 0xEB, 255), "Privacy", "Permissions, camera & mic access".into()),
@@ -1739,6 +1774,8 @@ impl SettingsApp {
             SettingsPage::SystemMonitor => "System Monitor",
             SettingsPage::Sound => "Sound & vibration",
             SettingsPage::Display => "Display",
+            SettingsPage::EmojiFont => "Emoji font",
+            SettingsPage::EmojiFontBrowser => "Choose emoji font",
             SettingsPage::Accessibility => "Accessibility",
             SettingsPage::Security => "Security",
             SettingsPage::ScreenLock => "Screen lock",
@@ -1748,6 +1785,7 @@ impl SettingsApp {
             SettingsPage::Safety => "Safety & emergency",
             SettingsPage::Accounts => "Passwords & accounts",
             SettingsPage::System => "System",
+            SettingsPage::LanguagesInput => "Languages & input",
             SettingsPage::DateTime => "Date & time",
             SettingsPage::TimeZoneRegion(region) => region.as_str(),
             SettingsPage::Gestures => "Gestures",
@@ -1773,11 +1811,19 @@ impl SettingsApp {
             }
             SettingsPage::NotificationHistory => (ctx.history.len().max(2) as f32) * 76.0 + 160.0,
             SettingsPage::DateTime => 260.0 + self.time_zones.regions.len() as f32 * 60.0,
+            SettingsPage::EmojiFont => {
+                470.0 + self.emoji_fonts.len().max(1) as f32 * 74.0
+            }
+            SettingsPage::EmojiFontBrowser => {
+                260.0 + self.emoji_browser_entries.len().max(2) as f32 * 64.0
+            }
+            SettingsPage::LanguagesInput => 300.0,
             SettingsPage::TimeZoneRegion(region) => 94.0 + self.time_zones.zones.iter().filter(|z| time_zone::region(z) == region).count() as f32 * 60.0,
             SettingsPage::Notifications => 790.0,
             SettingsPage::SystemMonitor => self.system_monitor.content_height(),
             SettingsPage::About => 13.0 * 62.0 + 168.0 + ABOUT_BRAND_HEIGHT,
-            SettingsPage::Network | SettingsPage::Display | SettingsPage::Sound => 720.0,
+            SettingsPage::Network | SettingsPage::Sound => 720.0,
+            SettingsPage::Display => 780.0,
             SettingsPage::WifiPassword(_) => if self.wifi_advanced_open { 324.0 } else { 260.0 },
             SettingsPage::SavedWifiNetworks => 96.0 + (sys.wifi_saved_networks.len() + sys.wifi_saved_profiles.len().max(sys.wifi_networks.len())) as f32 * 59.0,
             SettingsPage::WifiPreferences => 128.0,
@@ -1805,6 +1851,7 @@ impl SettingsApp {
 
         let mut push_page: Option<SettingsPage> = None;
         let mut leave_wifi_details = false;
+        let mut pop_subpage = false;
         let (bot_s, bot_sign) = if self.edge_stretch.1 < 0.0 {
             self.edge_stretch
         } else {
@@ -3021,6 +3068,390 @@ impl SettingsApp {
                         paint_pref_switch(f, id_base + 335, Rect { x, y, width: w, height: 60.0 }, "Auto-rotate screen", None, &mut sys.auto_rotate, p);
                         y += 62.0;
                         paint_pref_switch(f, id_base + 336, Rect { x, y, width: w, height: 60.0 }, "Always show time and info (AOD)", None, &mut sys.aod, p);
+                        y += 66.0;
+                        let emoji_sub = emoji_font::active_emoji_label(sys.emoji_font.as_deref());
+                        if paint_pref_row(f, id_base + 337, Rect { x, y, width: w, height: 60.0 }, "Emoji font", &emoji_sub, p) {
+                            self.emoji_fonts_loaded = false;
+                            self.emoji_font_error = None;
+                            push_page = Some(SettingsPage::EmojiFont);
+                        }
+                    }
+                    SettingsPage::EmojiFont => {
+                        if !self.emoji_fonts_loaded {
+                            self.emoji_fonts = emoji_font::discover_emoji_fonts(sys.emoji_font.as_deref());
+                            self.emoji_fonts_loaded = true;
+                        }
+
+                        // Live emoji preview card
+                        let preview_card = Rect { x, y, width: w, height: 100.0 };
+                        f.paint_rect(preview_card, 20.0, p.surface_container);
+                        f.styled_text(
+                            Rect { x: x + 12.0, y: y + 14.0, width: (w - 24.0).max(40.0), height: 42.0 },
+                            "😀 😂 😍 🔥 👍 🎉 🚀 ❤️ ✨",
+                            p.on_surface,
+                            text_style(26.0, 400, 1),
+                        );
+                        let active_label = emoji_font::active_emoji_label(sys.emoji_font.as_deref());
+                        f.styled_text(
+                            Rect { x: x + 12.0, y: y + 62.0, width: (w - 24.0).max(40.0), height: 24.0 },
+                            &format!("Active: {active_label}"),
+                            p.on_surface_variant,
+                            text_style(13.0, 500, 1),
+                        );
+                        y += 114.0;
+
+                        // Action buttons: Choose font file… + Rescan
+                        let rescan_w = 108.0_f32.min(w * 0.34);
+                        let choose_w = (w - rescan_w - 10.0).max(120.0);
+                        let choose_btn = Rect { x, y, width: choose_w, height: 44.0 };
+                        let choose_r = f.target(id_base + 4614, choose_btn, "Choose font file", true, Role::Button);
+                        f.paint_rect(choose_btn, 22.0, p.primary);
+                        f.state_layer(choose_r, 22.0, p.on_primary);
+                        f.styled_text(choose_btn, "Choose font file…", p.on_primary, text_style(14.0, 600, 1));
+                        if choose_r.clicked {
+                            self.emoji_browser_dir = emoji_font::default_browse_dir();
+                            self.emoji_browser_loaded = false;
+                            self.emoji_browser_error = None;
+                            push_page = Some(SettingsPage::EmojiFontBrowser);
+                        }
+
+                        let rescan_btn = Rect { x: x + choose_w + 10.0, y, width: rescan_w, height: 44.0 };
+                        let rescan_r = f.target(id_base + 4615, rescan_btn, "Rescan fonts", true, Role::Button);
+                        f.paint_rect(rescan_btn, 22.0, p.primary_container);
+                        f.state_layer(rescan_r, 22.0, p.on_primary_container);
+                        f.styled_text(rescan_btn, "Rescan", p.on_primary_container, text_style(14.0, 600, 1));
+                        if rescan_r.clicked {
+                            self.emoji_fonts = emoji_font::discover_emoji_fonts(sys.emoji_font.as_deref());
+                            self.emoji_font_error = None;
+                            action = SettingsAction::ShowToast(format!(
+                                "Found {} emoji font{}",
+                                self.emoji_fonts.len(),
+                                if self.emoji_fonts.len() == 1 { "" } else { "s" }
+                            ));
+                        }
+                        y += 58.0;
+
+                        if let Some(err) = &self.emoji_font_error {
+                            let err_fg = if p.dark {
+                                Color(0xF8, 0x71, 0x71, 255)
+                            } else {
+                                Color(0xB9, 0x1C, 0x1C, 255)
+                            };
+                            let err_card = Rect { x, y, width: w, height: 44.0 };
+                            f.paint_rect(err_card, 14.0, err_fg.opacity(0.14));
+                            f.styled_text(
+                                Rect { x: x + 12.0, y: y + 10.0, width: (w - 24.0).max(40.0), height: 24.0 },
+                                err,
+                                err_fg,
+                                text_style(12.5, 500, 0),
+                            );
+                            y += 52.0;
+                        }
+
+                        f.styled_text(
+                            Rect { x, y, width: w, height: 26.0 },
+                            "Available emoji fonts",
+                            p.primary,
+                            text_style(13.0, 600, 0),
+                        );
+                        y += 30.0;
+
+                        // System default radio option
+                        let is_default = sys.emoji_font.as_deref().is_none_or(|s| s.trim().is_empty());
+                        let def_row = Rect { x, y, width: w, height: 68.0 };
+                        let def_full = Rect { x: bounds.x, width: bounds.width, ..def_row };
+                        let def_r = f.target(id_base + 4610, def_full, "System default", true, Role::Radio);
+                        f.state_layer(def_r, 0.0, p.on_surface);
+                        paint_radio(f, Rect { x: x + 8.0, y: y + 20.0, width: 28.0, height: 28.0 }, is_default, p);
+                        f.styled_text(
+                            Rect { x: x + 48.0, y: y + 12.0, width: (w - 56.0).max(40.0), height: 22.0 },
+                            "System default",
+                            p.on_surface,
+                            text_style(16.0, 500, 0),
+                        );
+                        f.styled_text(
+                            Rect { x: x + 48.0, y: y + 36.0, width: (w - 56.0).max(40.0), height: 22.0 },
+                            "Bundled open-source color emoji font",
+                            p.on_surface_variant,
+                            text_style(12.5, 400, 0),
+                        );
+                        if def_r.clicked && !is_default {
+                            sys.emoji_font = None;
+                            self.emoji_font_error = None;
+                            emoji_font::reset_emoji_font_to_default();
+                            action = SettingsAction::ShowToast("Using system default emoji font".into());
+                        }
+                        y += 72.0;
+
+                        // Discovered OpenType color emoji fonts
+                        let mut select_idx: Option<usize> = None;
+                        let active_canon = sys.emoji_font.as_deref().and_then(|raw| {
+                            let pth = std::path::Path::new(raw);
+                            std::fs::canonicalize(pth).ok().or_else(|| Some(pth.to_path_buf()))
+                        });
+                        for (i, font) in self.emoji_fonts.iter().enumerate() {
+                            let row = Rect { x, y, width: w, height: 70.0 };
+                            let full_row = Rect { x: bounds.x, width: bounds.width, ..row };
+                            let font_canon = std::fs::canonicalize(&font.path)
+                                .unwrap_or_else(|_| font.path.clone());
+                            let selected = active_canon.as_ref().is_some_and(|a| *a == font_canon);
+                            let r = f.target(id_base + 4620 + i as u64, full_row, &font.family, true, Role::Radio);
+                            f.state_layer(r, 0.0, p.on_surface);
+                            paint_radio(f, Rect { x: x + 8.0, y: y + 21.0, width: 28.0, height: 28.0 }, selected, p);
+                            f.styled_text(
+                                Rect { x: x + 48.0, y: y + 12.0, width: (w - 56.0).max(40.0), height: 22.0 },
+                                &font.family,
+                                p.on_surface,
+                                text_style(16.0, 500, 0),
+                            );
+                            let sub = font.subtitle();
+                            f.styled_text(
+                                Rect { x: x + 48.0, y: y + 36.0, width: (w - 56.0).max(40.0), height: 22.0 },
+                                &sub,
+                                p.on_surface_variant,
+                                text_style(12.5, 400, 0),
+                            );
+                            if r.clicked {
+                                select_idx = Some(i);
+                            }
+                            y += 74.0;
+                        }
+                        if let Some(idx) = select_idx
+                            && let Some(chosen) = self.emoji_fonts.get(idx).cloned()
+                        {
+                            match emoji_font::install_and_select_emoji_font(&chosen.path) {
+                                Ok((installed_path, family)) => {
+                                    sys.emoji_font = Some(installed_path.to_string_lossy().into_owned());
+                                    self.emoji_font_error = None;
+                                    self.emoji_fonts = emoji_font::discover_emoji_fonts(sys.emoji_font.as_deref());
+                                    action = SettingsAction::ShowToast(format!("Emoji font set to {family}"));
+                                }
+                                Err(err) => {
+                                    self.emoji_font_error = Some(err);
+                                }
+                            }
+                        }
+
+                        if self.emoji_fonts.is_empty() {
+                            f.styled_text(
+                                Rect { x: x + 8.0, y: y + 4.0, width: (w - 16.0).max(40.0), height: 24.0 },
+                                "No custom emoji fonts detected yet — tap Choose font file… above.",
+                                p.on_surface_variant,
+                                text_style(13.0, 400, 0),
+                            );
+                            y += 38.0;
+                        }
+
+                        y += 8.0;
+                        let tip_card = Rect { x, y, width: w, height: 84.0 };
+                        f.paint_rect(tip_card, 16.0, p.surface_container);
+                        f.styled_text(
+                            Rect { x: x + 14.0, y: y + 12.0, width: (w - 28.0).max(40.0), height: 20.0 },
+                            "Bring your own emoji font",
+                            p.on_surface,
+                            text_style(13.5, 600, 0),
+                        );
+                        f.styled_text(
+                            Rect { x: x + 14.0, y: y + 36.0, width: (w - 28.0).max(40.0), height: 18.0 },
+                            "Supports OpenType color emoji fonts (.ttf, .otf, .ttc with sbix or CBDT).",
+                            p.on_surface_variant,
+                            text_style(12.0, 400, 0),
+                        );
+                        f.styled_text(
+                            Rect { x: x + 14.0, y: y + 56.0, width: (w - 28.0).max(40.0), height: 18.0 },
+                            "Selected fonts apply live to Keyboard, Settings, Wisp, and system apps.",
+                            p.on_surface_variant,
+                            text_style(12.0, 400, 0),
+                        );
+                    }
+                    SettingsPage::EmojiFontBrowser => {
+                        if !self.emoji_browser_loaded {
+                            match emoji_font::list_browser_entries(&self.emoji_browser_dir) {
+                                Ok(entries) => {
+                                    self.emoji_browser_entries = entries;
+                                    self.emoji_browser_error = None;
+                                }
+                                Err(err) => {
+                                    self.emoji_browser_entries.clear();
+                                    self.emoji_browser_error = Some(err);
+                                }
+                            }
+                            self.emoji_browser_loaded = true;
+                        }
+
+                        // Quick-jump folder chips (Downloads, Home, Documents, Fonts, System)
+                        let roots = emoji_font::quick_browse_roots();
+                        if !roots.is_empty() {
+                            let mut cx = x;
+                            let chip_h = 34.0;
+                            for (idx, (label, path)) in roots.iter().enumerate() {
+                                let chip_w = (label.len() as f32 * 8.2 + 24.0).clamp(64.0, 118.0);
+                                if cx + chip_w > x + w && cx > x {
+                                    cx = x;
+                                    y += chip_h + 8.0;
+                                }
+                                let active = self.emoji_browser_dir == *path;
+                                let rect = Rect { x: cx, y, width: chip_w, height: chip_h };
+                                let r = f.target(id_base + 4700 + idx as u64, rect, label, true, Role::Button);
+                                f.paint_rect(
+                                    rect,
+                                    17.0,
+                                    if active { p.primary } else { p.surface_container },
+                                );
+                                f.state_layer(r, 17.0, if active { p.on_primary } else { p.on_surface });
+                                f.styled_text(
+                                    rect,
+                                    label,
+                                    if active { p.on_primary } else { p.on_surface },
+                                    text_style(12.5, 600, 1),
+                                );
+                                if r.clicked {
+                                    self.emoji_browser_dir = path.clone();
+                                    self.emoji_browser_loaded = false;
+                                    self.emoji_browser_error = None;
+                                    self.sub_scroll = 0.0;
+                                }
+                                cx += chip_w + 8.0;
+                            }
+                            y += chip_h + 14.0;
+                        }
+
+                        // Current directory path bar
+                        let dir_text = self.emoji_browser_dir.to_string_lossy();
+                        let path_bar = Rect { x, y, width: w, height: 34.0 };
+                        f.paint_rect(path_bar, 12.0, p.surface_container);
+                        f.styled_text(
+                            Rect { x: x + 12.0, y: y + 7.0, width: (w - 24.0).max(40.0), height: 20.0 },
+                            &dir_text,
+                            p.on_surface_variant,
+                            text_style(12.0, 500, 0),
+                        );
+                        y += 44.0;
+
+                        if let Some(err) = &self.emoji_browser_error {
+                            let err_fg = if p.dark {
+                                Color(0xF8, 0x71, 0x71, 255)
+                            } else {
+                                Color(0xB9, 0x1C, 0x1C, 255)
+                            };
+                            let err_card = Rect { x, y, width: w, height: 48.0 };
+                            f.paint_rect(err_card, 14.0, err_fg.opacity(0.14));
+                            f.styled_text(
+                                Rect { x: x + 12.0, y: y + 12.0, width: (w - 24.0).max(40.0), height: 24.0 },
+                                err,
+                                err_fg,
+                                text_style(12.5, 500, 0),
+                            );
+                            y += 56.0;
+                        }
+
+                        // Parent directory ("..") row
+                        if let Some(parent) = self.emoji_browser_dir.parent().map(std::path::Path::to_path_buf)
+                            && parent != self.emoji_browser_dir
+                        {
+                            if paint_pref_row(
+                                f,
+                                id_base + 4719,
+                                Rect { x, y, width: w, height: 58.0 },
+                                "..",
+                                "Parent folder",
+                                p,
+                            ) {
+                                self.emoji_browser_dir = parent;
+                                self.emoji_browser_loaded = false;
+                                self.emoji_browser_error = None;
+                                self.sub_scroll = 0.0;
+                            }
+                            y += 60.0;
+                        }
+
+                        let mut enter_dir: Option<std::path::PathBuf> = None;
+                        let mut pick_file: Option<(std::path::PathBuf, String, bool)> = None;
+                        for (i, entry) in self.emoji_browser_entries.iter().enumerate() {
+                            let row = Rect { x, y, width: w, height: 62.0 };
+                            if y + 62.0 >= body.y && y < body.y + body.height {
+                                let full_row = Rect { x: bounds.x, width: bounds.width, ..row };
+                                let r = f.target(id_base + 4720 + i as u64, full_row, &entry.name, true, Role::Button);
+                                f.state_layer(r, 0.0, p.on_surface);
+                                let badge = Rect { x: x + 4.0, y: y + 11.0, width: 40.0, height: 40.0 };
+                                let (badge_bg, badge_fg, icon) = if entry.is_dir {
+                                    (p.surface_container, p.on_surface_variant, SystemIcon::Storage)
+                                } else if entry.emoji_info.is_some() {
+                                    (p.primary_container, p.on_primary_container, SystemIcon::Widgets)
+                                } else {
+                                    (p.surface_container, p.on_surface_variant.opacity(0.6), SystemIcon::Display)
+                                };
+                                f.paint_rect(badge, 20.0, badge_bg);
+                                f.paint_system_icon(badge.inset(10.0), icon, badge_fg);
+                                let title_col = if entry.is_dir || entry.emoji_info.is_some() {
+                                    p.on_surface
+                                } else {
+                                    p.on_surface_variant
+                                };
+                                f.styled_text(
+                                    Rect { x: x + 54.0, y: y + 10.0, width: (w - 60.0).max(40.0), height: 22.0 },
+                                    &entry.name,
+                                    title_col,
+                                    text_style(15.0, 500, 0),
+                                );
+                                let sub = entry.subtitle();
+                                f.styled_text(
+                                    Rect { x: x + 54.0, y: y + 34.0, width: (w - 60.0).max(40.0), height: 20.0 },
+                                    &sub,
+                                    p.on_surface_variant,
+                                    text_style(12.0, 400, 0),
+                                );
+                                if r.clicked {
+                                    if entry.is_dir {
+                                        enter_dir = Some(entry.path.clone());
+                                    } else {
+                                        pick_file = Some((
+                                            entry.path.clone(),
+                                            entry.name.clone(),
+                                            entry.emoji_info.is_some(),
+                                        ));
+                                    }
+                                }
+                            }
+                            y += 64.0;
+                        }
+
+                        if self.emoji_browser_entries.is_empty() && self.emoji_browser_error.is_none() {
+                            f.styled_text(
+                                Rect { x: x + 8.0, y: y + 8.0, width: (w - 16.0).max(40.0), height: 24.0 },
+                                "No folders or .ttf / .otf / .ttc font files here",
+                                p.on_surface_variant,
+                                text_style(13.5, 400, 0),
+                            );
+                        }
+
+                        if let Some(dir) = enter_dir {
+                            self.emoji_browser_dir = dir;
+                            self.emoji_browser_loaded = false;
+                            self.emoji_browser_error = None;
+                            self.sub_scroll = 0.0;
+                        } else if let Some((file_path, file_name, is_emoji)) = pick_file {
+                            if !is_emoji {
+                                self.emoji_browser_error = Some(format!(
+                                    "{file_name} has no color emoji table (sbix / CBDT / COLR)"
+                                ));
+                            } else {
+                                match emoji_font::install_and_select_emoji_font(&file_path) {
+                                    Ok((installed_path, family)) => {
+                                        sys.emoji_font = Some(installed_path.to_string_lossy().into_owned());
+                                        self.emoji_font_error = None;
+                                        self.emoji_browser_error = None;
+                                        self.emoji_fonts = emoji_font::discover_emoji_fonts(sys.emoji_font.as_deref());
+                                        self.emoji_fonts_loaded = true;
+                                        action = SettingsAction::ShowToast(format!("Emoji font set to {family}"));
+                                        pop_subpage = true;
+                                    }
+                                    Err(err) => {
+                                        self.emoji_browser_error = Some(err);
+                                    }
+                                }
+                            }
+                        }
                     }
                     SettingsPage::Accessibility => {
                         paint_pref_switch(f, id_base + 340, Rect { x, y, width: w, height: 62.0 }, "Color inversion", Some("Subtle high-contrast color filter"), &mut sys.invert_colors, p);
@@ -3574,7 +4005,18 @@ impl SettingsApp {
                             push_page = Some(SettingsPage::LineageStatusBar);
                         }
                         y += 64.0;
-                        paint_pref_row(f, id_base + 403, Rect { x, y, width: w, height: 62.0 }, "Languages & input", "English (US) · فارسی (Spectre Keyboard)", p);
+                        let lang_summary = match sys.emoji_font.as_deref() {
+                            Some(path) if !path.is_empty() => format!(
+                                "Spectre Keyboard · {}",
+                                emoji_font::active_emoji_label(Some(path))
+                            ),
+                            _ => "English (US) · فارسی · Emoji font".into(),
+                        };
+                        if paint_pref_row(f, id_base + 403, Rect { x, y, width: w, height: 62.0 }, "Languages & input", &lang_summary, p) {
+                            self.emoji_fonts_loaded = false;
+                            self.emoji_font_error = None;
+                            push_page = Some(SettingsPage::LanguagesInput);
+                        }
                         y += 64.0;
                         if paint_pref_row(f, id_base + 404, Rect { x, y, width: w, height: 62.0 }, "Date & time", "Time zone and local time", p) {
                             push_page = Some(SettingsPage::DateTime);
@@ -3584,6 +4026,45 @@ impl SettingsApp {
                             && paint_pref_row(f, id_base + 405, Rect { x, y, width: w, height: 62.0 }, "Developer options", if sys.usb_debugging { "USB debugging on" } else { "Enabled" }, p)
                         {
                             push_page = Some(SettingsPage::DevOptions);
+                        }
+                    }
+                    SettingsPage::LanguagesInput => {
+                        f.styled_text(
+                            Rect { x, y, width: w, height: 28.0 },
+                            "On-screen keyboard",
+                            p.primary,
+                            text_style(13.0, 600, 0),
+                        );
+                        y += 30.0;
+                        paint_pref_row(
+                            f,
+                            id_base + 4600,
+                            Rect { x, y, width: w, height: 62.0 },
+                            "Spectre Keyboard",
+                            "English (US) · فارسی · Terminal",
+                            p,
+                        );
+                        y += 72.0;
+
+                        f.styled_text(
+                            Rect { x, y, width: w, height: 28.0 },
+                            "Emoji font",
+                            p.primary,
+                            text_style(13.0, 600, 0),
+                        );
+                        y += 30.0;
+                        let emoji_sub = emoji_font::active_emoji_label(sys.emoji_font.as_deref());
+                        if paint_pref_row(
+                            f,
+                            id_base + 4601,
+                            Rect { x, y, width: w, height: 62.0 },
+                            "Emoji font",
+                            &emoji_sub,
+                            p,
+                        ) {
+                            self.emoji_fonts_loaded = false;
+                            self.emoji_font_error = None;
+                            push_page = Some(SettingsPage::EmojiFont);
                         }
                     }
                     SettingsPage::DateTime | SettingsPage::TimeZoneRegion(_) => {
@@ -3874,7 +4355,7 @@ impl SettingsApp {
             return SettingsAction::None;
         }
 
-        if leave_wifi_details {
+        if leave_wifi_details || pop_subpage {
             self.go_back(now);
             return action;
         }
@@ -4375,5 +4856,10 @@ fn settings_fingerprint(s: &SystemState) -> u64 {
     mix(s.shiraz_aot_enabled as u64);
     mix(s.shiraz_autostart as u64);
     mix(s.shiraz_sandbox as u64);
+    if let Some(emoji) = &s.emoji_font {
+        for &b in emoji.as_bytes() {
+            mix(b as u64);
+        }
+    }
     h
 }

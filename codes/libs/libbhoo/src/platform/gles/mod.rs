@@ -153,6 +153,7 @@ pub struct Renderer {
     frame_counter: u64,
     fonts: FontSet,
     glyphs: FastHashMap<u64, Glyph>,
+    color_glyphs: FastHashMap<u64, Glyph>,
     glyph_l1: Box<[(u64, Glyph); GLYPH_L1_SIZE]>,
     shape_cache: ShapeCache,
     shaper_buf: harfrust::Buffer,
@@ -432,6 +433,7 @@ impl Renderer {
                 frame_counter: 0,
                 fonts,
                 glyphs: FastHashMap::default(),
+                color_glyphs: FastHashMap::default(),
                 glyph_l1: Box::new([(GLYPH_L1_EMPTY, Glyph::EMPTY); GLYPH_L1_SIZE]),
                 shape_cache: ShapeCache::default(),
                 shaper_buf: harfrust::Buffer::new(),
@@ -454,6 +456,24 @@ impl Renderer {
     #[inline]
     pub(super) fn has_pending_geometry(&self) -> bool {
         !self.instances.is_empty() || !self.mesh_verts.is_empty() || !self.vertices.is_empty()
+    }
+
+    /// Live-switch the active color emoji font override (`None` restores the system default).
+    /// Returns `true` when the active emoji font changed so the host can schedule a redraw.
+    pub fn set_emoji_font(&mut self, path: Option<&Path>) -> bool {
+        if !self.fonts.set_emoji_font(path) {
+            return false;
+        }
+        self.shape_cache.clear();
+        if !self.color_glyphs.is_empty() {
+            self.color_glyphs.clear();
+            self.images.clear();
+            self.pending_images.clear();
+            self.image_reset = true;
+            self.image_shelf = [16, 16, 0];
+            self.image_dirty_rows = Some((0, IMAGE_ATLAS));
+        }
+        true
     }
 
     #[inline]

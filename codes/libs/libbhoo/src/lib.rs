@@ -20,7 +20,12 @@ pub mod systems;
 mod text;
 pub mod timing;
 
-pub use text::{FontFamily, SystemFont, TextMetrics, TextStyle};
+pub use text::{
+    EmojiFontFormat, EmojiFontInfo, FontFamily, SystemFont, TextMetrics, TextStyle,
+    inspect_emoji_font_bytes,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use text::{inspect_emoji_font, load_session_emoji_font};
 
 pub use crop::{CropUpdate, CropViewportState};
 #[cfg(feature = "gles")]

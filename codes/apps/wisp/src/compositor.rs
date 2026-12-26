@@ -4695,6 +4695,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         state.needs_render = true;
                     }
                 }
+                let emoji_path = state.shell.sys.emoji_font.as_deref().map(Path::new);
+                if state.bhoo_renderer.borrow_mut().set_emoji_font(emoji_path) && state.screen_on {
+                    state.needs_render = true;
+                }
             }
 
             // Hot-reload XDG `.desktop` applications (e.g. newly installed Shiraz Android APKs)

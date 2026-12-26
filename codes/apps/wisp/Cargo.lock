@@ -1623,6 +1623,7 @@ dependencies = [
  "glutin",
  "glutin-winit",
  "harfrust",
+ "png",
  "raw-window-handle",
  "regex",
  "skrifa",

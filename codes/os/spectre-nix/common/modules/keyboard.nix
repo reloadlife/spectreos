@@ -14,7 +14,7 @@ let
   spectreKeyboardLauncher = pkgs.writeShellScriptBin "spectre-keyboard" ''
     export LD_LIBRARY_PATH="/run/opengl-driver/lib:${keyboardLibPath}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export BHOO_FONT="''${BHOO_FONT:-${pkgs.buildPackages.roboto}/share/fonts/truetype/Roboto-Regular.ttf}"
-    export BHOO_FONT_DIRS="''${BHOO_FONT_DIRS:-${pkgs.buildPackages.shabnam-fonts}/share/fonts/shabnam-fonts:${pkgs.buildPackages.roboto}/share/fonts/truetype}"
+    export BHOO_FONT_DIRS="''${BHOO_FONT_DIRS:-${pkgs.buildPackages.shabnam-fonts}/share/fonts/shabnam-fonts:${pkgs.buildPackages.roboto}/share/fonts/truetype:${pkgs.buildPackages.noto-fonts-color-emoji}/share/fonts/noto}"
     if [ -x /home/spectre/spectre-keyboard.override ]; then
       exec /home/spectre/spectre-keyboard.override "$@"
     fi
@@ -36,6 +36,7 @@ let
   '';
 in {
   fonts.packages = [
+    pkgs.buildPackages.noto-fonts-color-emoji
     pkgs.buildPackages.roboto
     pkgs.buildPackages.shabnam-fonts
   ];

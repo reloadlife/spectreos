@@ -1328,7 +1328,8 @@ impl Renderer {
                         0.0
                     };
                     let vis_right = visible.x + visible.width;
-                    if snap_1to1
+                    if !shaped.has_color_glyphs
+                        && snap_1to1
                         && self.active_buffer == ActiveBuffer::Instanced
                         && self.active_layers.is_empty()
                     {
@@ -1431,21 +1432,24 @@ impl Renderer {
                             baseline - sg.y_offset * step_scale
                         };
                         let px_x = pen_x * scale;
-                        let (ix, sub_bin) = quantize_subpixel_x(px_x, px_size);
+                        let (ix, sub_bin) = if sg.is_color {
+                            (px_x.round(), 0)
+                        } else {
+                            quantize_subpixel_x(px_x, px_size)
+                        };
                         let key = pack_glyph_key(
                             sg.font_id,
                             sg.glyph_id,
                             px_size,
                             sub_bin,
-                            sg.synthetic_bold,
+                            !sg.is_color && sg.synthetic_bold,
                         );
-                        let glyph = self.ensure_glyph(key, size, scale)?;
+                        let glyph = if sg.is_color {
+                            self.ensure_color_glyph(key, size, scale)?
+                        } else {
+                            self.ensure_glyph(key, size, scale)?
+                        };
                         if glyph.width > 0 && glyph.height > 0 {
-                            let shear = if sg.synthetic_italic {
-                                ITALIC_SHEAR
-                            } else {
-                                0.0
-                            };
                             let (gx, gy) = if snap_1to1 {
                                 let iy = if sg.y_offset == 0.0 {
                                     baseline_iy
@@ -1470,7 +1474,25 @@ impl Renderer {
                                 height: glyph.height as f32 * step_scale,
                             };
                             if let Some((rect, uv)) = clip_glyph(rect, glyph.uv, visible) {
-                                self.glyph_quad(rect, uv, *color, pen_y, shear);
+                                if sg.is_color {
+                                    let kind = if color.3 == 255 {
+                                        BatchKind::Blit
+                                    } else {
+                                        BatchKind::Image
+                                    };
+                                    self.select_batch(kind, size, scale)?;
+                                    self.quad(rect, uv, Color(255, 255, 255, color.3), 0.0, -0.25);
+                                } else {
+                                    if shaped.has_color_glyphs {
+                                        self.select_batch(BatchKind::Glyph, size, scale)?;
+                                    }
+                                    let shear = if sg.synthetic_italic {
+                                        ITALIC_SHEAR
+                                    } else {
+                                        0.0
+                                    };
+                                    self.glyph_quad(rect, uv, *color, pen_y, shear);
+                                }
                             }
                         }
                         x += sg.x_advance * step_scale + style.letter_spacing;

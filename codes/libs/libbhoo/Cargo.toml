@@ -26,7 +26,7 @@ name = "bhoo"
 
 [features]
 default = []
-gles = ["dep:glow", "dep:harfrust", "dep:skrifa", "dep:zeno", "dep:unicode-bidi", "dep:bytemuck"]
+gles = ["dep:glow", "dep:harfrust", "dep:skrifa", "dep:zeno", "dep:unicode-bidi", "dep:bytemuck", "dep:png"]
 wayland = ["gles", "dep:winit", "dep:glutin", "dep:glutin-winit", "dep:raw-window-handle"]
 
 [dependencies]
@@ -44,6 +44,7 @@ skrifa = { version = "0.50", optional = true }
 zeno = { version = "0.3", optional = true }
 unicode-bidi = { version = "0.3", optional = true }
 bytemuck = { version = "1", optional = true }
+png = { version = "0.17", default-features = false, optional = true }
 unicode-width = { version = "=0.2.2", default-features = false }
 
 [[example]]

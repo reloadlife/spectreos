@@ -3,6 +3,7 @@ use crate::{FontFamily, TextStyle, fast_hash::FastHashMap};
 use harfrust::{Buffer, Direction, Font as HbFont, ShapeOptions, ShaperFont, shape};
 use skrifa::{
     FontRef, MetadataProvider,
+    bitmap::{BitmapData, BitmapFormat, BitmapStrikes, Origin as BitmapOrigin},
     instance::{LocationRef, Size},
     outline::{
         DrawSettings, Engine, GlyphStyles, HintingInstance, HintingOptions, OutlineGlyphFormat,
@@ -26,6 +27,7 @@ pub(super) struct ShapedGlyph {
     pub(super) y_offset: f32,  // physical pixels at px_size (Y-up from baseline)
     pub(super) synthetic_italic: bool,
     pub(super) synthetic_bold: bool,
+    pub(super) is_color: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -33,6 +35,7 @@ pub(super) struct ShapedLine {
     pub(super) glyphs: Vec<ShapedGlyph>,
     pub(super) total_advance_px: f32,
     pub(super) baseline_offset_px: f32, // (ascent + descent) * 0.5 in physical px
+    pub(super) has_color_glyphs: bool,
 }
 
 pub(super) struct RasterizedGlyph {
@@ -41,6 +44,14 @@ pub(super) struct RasterizedGlyph {
     pub(super) width: usize,
     pub(super) height: usize,
     pub(super) bitmap: Vec<u8>,
+}
+
+pub(super) struct RasterizedColorGlyph {
+    pub(super) left: i32,
+    pub(super) top: i32,
+    pub(super) width: usize,
+    pub(super) height: usize,
+    pub(super) rgba: Vec<u8>,
 }
 
 struct ZenoPen<'a> {
@@ -154,11 +165,13 @@ impl FontBytes {
 
 pub(super) struct FontFace {
     data: Arc<FontBytes>,
+    font_index: u32,
     hb_font: HbFont,
     upem: f32,
     ascent_norm: f32,
     descent_norm: f32,
     use_autohint: bool,
+    has_color_bitmaps: bool,
     autohint_styles: RefCell<Option<GlyphStyles>>,
     hinters: RefCell<FastHashMap<u16, HintingInstance>>,
 }
@@ -166,14 +179,20 @@ pub(super) struct FontFace {
 impl FontFace {
     fn from_path(path: &Path) -> Option<Self> {
         let bytes = FontBytes::load(path).ok()?;
-        Self::from_font_bytes(bytes)
+        Self::from_font_bytes(bytes, 0)
     }
 
-    fn from_font_bytes(bytes: FontBytes) -> Option<Self> {
+    fn from_path_emoji(path: &Path) -> Option<Self> {
+        let index = crate::inspect_emoji_font(path).map_or(0, |info| info.face_index);
+        let bytes = FontBytes::load(path).ok()?;
+        Self::from_font_bytes(bytes, index)
+    }
+
+    fn from_font_bytes(bytes: FontBytes, font_index: u32) -> Option<Self> {
         let data = Arc::new(bytes);
-        let font_ref = FontRef::from_index(data.as_ref().as_ref(), 0).ok()?;
+        let font_ref = FontRef::from_index(data.as_ref().as_ref(), font_index).ok()?;
         let shared_blob: Arc<dyn AsRef<[u8]> + Send + Sync> = data.clone();
-        let hb_font = HbFont::new(shared_blob, 0)?;
+        let hb_font = HbFont::new(shared_blob, font_index)?;
         let upem = (hb_font.units_per_em() as f32).max(1.0);
         let m = font_ref.metrics(Size::unscaled(), LocationRef::default());
         let outlines = font_ref.outline_glyphs();
@@ -183,16 +202,27 @@ impl FontFace {
         // keep their native vertical stem hinter and hint-reliant fonts keep the interpreter.
         let use_autohint = outlines.format() == Some(OutlineGlyphFormat::Glyf)
             && !outlines.require_interpreter();
+        let strikes = BitmapStrikes::new(&font_ref);
+        let has_color_bitmaps = matches!(
+            strikes.format(),
+            Some(BitmapFormat::Sbix | BitmapFormat::Cbdt)
+        ) && !strikes.is_empty();
         Some(Self {
             data,
+            font_index,
             hb_font,
             upem,
             ascent_norm: m.ascent / upem,
             descent_norm: m.descent / upem,
             use_autohint,
+            has_color_bitmaps,
             autohint_styles: RefCell::new(None),
             hinters: RefCell::new(FastHashMap::default()),
         })
+    }
+
+    pub(super) fn has_color_bitmaps(&self) -> bool {
+        self.has_color_bitmaps
     }
 
     pub(super) fn has_char(&self, ch: char) -> bool {
@@ -201,6 +231,65 @@ impl FontFace {
 
     pub(super) fn baseline_offset_px(&self, px_size: u16) -> f32 {
         (self.ascent_norm + self.descent_norm) * 0.5 * px_size as f32
+    }
+
+    pub(super) fn rasterize_color_glyph(
+        &self,
+        glyph_id: u32,
+        px_size: u16,
+    ) -> Option<RasterizedColorGlyph> {
+        if !self.has_color_bitmaps {
+            return None;
+        }
+        let font_ref = FontRef::from_index(self.data.as_ref().as_ref(), self.font_index).ok()?;
+        let strikes = BitmapStrikes::new(&font_ref);
+        let glyph = strikes.glyph_for_size(Size::new(px_size as f32), skrifa::GlyphId::new(glyph_id))?;
+        let (src_w, src_h, src_rgba) = match glyph.data {
+            BitmapData::Png(png_bytes) => decode_png_rgba(png_bytes)?,
+            BitmapData::Bgra(bgra_bytes) => {
+                let w = glyph.width as usize;
+                let h = glyph.height as usize;
+                if w == 0 || h == 0 || bgra_bytes.len() < w.checked_mul(h)?.checked_mul(4)? {
+                    return None;
+                }
+                let mut rgba = Vec::with_capacity(w * h * 4);
+                for px in bgra_bytes[..w * h * 4].chunks_exact(4) {
+                    rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+                }
+                (w, h, rgba)
+            }
+            BitmapData::Mask(_) => return None,
+        };
+        if src_w == 0 || src_h == 0 {
+            return None;
+        }
+        let scale_x = px_size as f32 / glyph.ppem_x.max(1.0);
+        let scale_y = px_size as f32 / glyph.ppem_y.max(1.0);
+        let dst_w = ((src_w as f32 * scale_x).round() as usize).clamp(1, 256);
+        let dst_h = ((src_h as f32 * scale_y).round() as usize).clamp(1, 256);
+        let rgba = if dst_w == src_w && dst_h == src_h {
+            src_rgba
+        } else {
+            resample_rgba(&src_rgba, src_w, src_h, dst_w, dst_h)
+        };
+        let unit_scale = px_size as f32 / self.upem;
+        let left = (glyph.bearing_x * unit_scale + glyph.inner_bearing_x * scale_x).round() as i32;
+        let top = match glyph.placement_origin {
+            BitmapOrigin::TopLeft => {
+                -(glyph.bearing_y * unit_scale + glyph.inner_bearing_y * scale_y).round() as i32
+            }
+            BitmapOrigin::BottomLeft => {
+                let bottom_up = glyph.bearing_y * unit_scale + glyph.inner_bearing_y * scale_y;
+                -(bottom_up + dst_h as f32).round() as i32
+            }
+        };
+        Some(RasterizedColorGlyph {
+            left,
+            top,
+            width: dst_w,
+            height: dst_h,
+            rgba,
+        })
     }
 
     pub(super) fn rasterize_glyph(
@@ -212,7 +301,7 @@ impl FontFace {
         scratch: &mut Scratch,
         pen_cmds: &mut Vec<ZenoCmd>,
     ) -> Option<RasterizedGlyph> {
-        let font_ref = FontRef::from_index(self.data.as_ref().as_ref(), 0).ok()?;
+        let font_ref = FontRef::from_index(self.data.as_ref().as_ref(), self.font_index).ok()?;
         let outlines = font_ref.outline_glyphs();
         let glyph = outlines.get(skrifa::GlyphId::new(glyph_id))?;
         let size = Size::new(px_size as f32);
@@ -380,6 +469,7 @@ impl FamilyFaces {
 
 struct FontSlot {
     path: Option<PathBuf>,
+    emoji: bool,
     loaded: OnceCell<Option<FontFace>>,
 }
 
@@ -387,19 +477,40 @@ impl FontSlot {
     fn eager(face: FontFace) -> Self {
         let loaded = OnceCell::new();
         let _ = loaded.set(Some(face));
-        Self { path: None, loaded }
+        Self {
+            path: None,
+            emoji: false,
+            loaded,
+        }
     }
 
     fn lazy(path: PathBuf) -> Self {
         Self {
             path: Some(path),
+            emoji: false,
+            loaded: OnceCell::new(),
+        }
+    }
+
+    fn lazy_emoji(path: PathBuf) -> Self {
+        Self {
+            path: Some(path),
+            emoji: true,
             loaded: OnceCell::new(),
         }
     }
 
     fn get(&self) -> Option<&FontFace> {
         self.loaded
-            .get_or_init(|| self.path.as_deref().and_then(FontFace::from_path))
+            .get_or_init(|| {
+                self.path.as_deref().and_then(|p| {
+                    if self.emoji {
+                        FontFace::from_path_emoji(p)
+                    } else {
+                        FontFace::from_path(p)
+                    }
+                })
+            })
             .as_ref()
     }
 }
@@ -410,6 +521,9 @@ pub(super) struct FontSet {
     serif: FamilyFaces,
     mono: FamilyFaces,
     fallbacks: Vec<u16>,
+    system_emoji_face: Option<u16>,
+    emoji_face: Option<u16>,
+    emoji_override_path: Option<PathBuf>,
 }
 
 /// Discover system font directories across NixOS (`/etc/fonts/conf.d/00-nixos-cache.conf`,
@@ -513,7 +627,7 @@ impl FontSet {
     pub(super) fn load(primary_path: &Path) -> Result<Self> {
         let bytes = FontBytes::load(primary_path)
             .map_err(|e| format!("Font {}: {e}", primary_path.display()))?;
-        let primary = FontFace::from_font_bytes(bytes).ok_or("Invalid primary font")?;
+        let primary = FontFace::from_font_bytes(bytes, 0).ok_or("Invalid primary font")?;
 
         let mut faces: Vec<FontSlot> = vec![FontSlot::eager(primary)];
         let mut dirs: Vec<PathBuf> = Vec::new();
@@ -763,13 +877,68 @@ impl FontSet {
             }
         }
 
-        Ok(Self {
+        // System default color emoji font discovery (open-source defaults first).
+        let emoji_candidates = [
+            "NotoColorEmoji.ttf",
+            "NotoColorEmoji-Regular.ttf",
+            "TwemojiMozilla.ttf",
+            "TwitterColorEmoji-SVGinOT.ttf",
+            "OpenMoji-Color.ttf",
+            "JoyPixels-Color.ttf",
+            "AppleColorEmoji.ttc",
+            "AppleColorEmoji.ttf",
+        ];
+        let mut system_emoji_face = None;
+        'emoji_search: for name in emoji_candidates {
+            for dir in &dirs {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    let id = faces.len() as u16;
+                    faces.push(FontSlot::lazy_emoji(candidate));
+                    system_emoji_face = Some(id);
+                    break 'emoji_search;
+                }
+            }
+        }
+
+        let mut set = Self {
             faces,
             sans,
             serif,
             mono,
             fallbacks,
-        })
+            system_emoji_face,
+            emoji_face: system_emoji_face,
+            emoji_override_path: None,
+        };
+        if let Some(session_emoji) = crate::load_session_emoji_font() {
+            let _ = set.set_emoji_font(Some(&session_emoji));
+        }
+        Ok(set)
+    }
+
+    /// Update the active user emoji font override (or `None` to restore the system default).
+    /// Returns `true` when the active emoji font changed and glyph/shape caches should be cleared.
+    pub(super) fn set_emoji_font(&mut self, override_path: Option<&Path>) -> bool {
+        let next = override_path
+            .filter(|p| !p.as_os_str().is_empty() && p.is_file())
+            .map(Path::to_path_buf);
+        if self.emoji_override_path == next {
+            return false;
+        }
+        self.emoji_override_path = next.clone();
+        if let Some(path) = next {
+            if let Some(face) = FontFace::from_path_emoji(&path) {
+                let id = self.faces.len() as u16;
+                self.faces.push(FontSlot::eager(face));
+                self.emoji_face = Some(id);
+            } else {
+                self.emoji_face = self.system_emoji_face;
+            }
+        } else {
+            self.emoji_face = self.system_emoji_face;
+        }
+        true
     }
 
     pub(super) fn face(&self, id: u16) -> &FontFace {
@@ -794,12 +963,21 @@ impl FontSet {
     fn resolve_face_for_char(
         &self,
         ch: char,
+        next_ch: Option<char>,
         primary_id: u16,
         syn_i: bool,
         syn_b: bool,
         italic: bool,
         weight_bucket: u8,
     ) -> (u16, bool, bool) {
+        if is_emoji_preferred(ch, next_ch)
+            && let Some(emoji_id) = self.emoji_face
+            && self.faces[emoji_id as usize]
+                .get()
+                .is_some_and(|f| f.has_char(ch))
+        {
+            return (emoji_id, false, false);
+        }
         if self.face(primary_id).has_char(ch) {
             return (primary_id, syn_i, syn_b);
         }
@@ -810,6 +988,13 @@ impl FontSet {
             {
                 return (fb_id, italic, weight_bucket >= 3);
             }
+        }
+        if let Some(emoji_id) = self.emoji_face
+            && self.faces[emoji_id as usize]
+                .get()
+                .is_some_and(|f| f.has_char(ch))
+        {
+            return (emoji_id, false, false);
         }
         (primary_id, syn_i, syn_b)
     }
@@ -829,6 +1014,7 @@ impl FontSet {
         let baseline_offset_px = self.face(primary_id).baseline_offset_px(px_size);
         let mut glyphs = Vec::with_capacity(text.len());
         let mut total_advance_px = 0.0f32;
+        let mut has_color_glyphs = false;
 
         // Fast-path pure ASCII LTR strings directly into HarfRust without BiDi allocation overhead
         if text.is_ascii() {
@@ -849,11 +1035,13 @@ impl FontSet {
                 shaper_buf,
                 &mut glyphs,
                 &mut total_advance_px,
+                &mut has_color_glyphs,
             );
             return ShapedLine {
                 glyphs,
                 total_advance_px,
                 baseline_offset_px,
+                has_color_glyphs,
             };
         }
 
@@ -864,6 +1052,7 @@ impl FontSet {
                 glyphs,
                 total_advance_px,
                 baseline_offset_px,
+                has_color_glyphs,
             };
         }
         for para in &bidi.paragraphs {
@@ -874,22 +1063,25 @@ impl FontSet {
                 let slice = &text[run];
                 // Split the BiDi run into contiguous font-face sub-runs
                 let mut subruns: Vec<(u16, bool, bool, usize, usize)> = Vec::new();
-                for (byte_idx, ch) in slice.char_indices() {
+                let mut iter = slice.char_indices().peekable();
+                while let Some((byte_idx, ch)) = iter.next() {
                     if !is_visible_text_char(ch) {
                         continue;
                     }
+                    let next_ch = iter.peek().map(|&(_, c)| c);
                     let end = byte_idx + ch.len_utf8();
-                    let (fid, si, sb) = if matches!(ch, '\u{200c}' | '\u{200d}' | '\u{fe0f}')
+                    let (fid, si, sb) = if is_emoji_continuation(ch)
                         && let Some(last) = subruns.last()
                     {
                         (last.0, last.1, last.2)
                     } else if ch.is_whitespace() && !subruns.is_empty() {
                         let last = subruns.last().unwrap();
-                        if self.face(last.0).has_char(ch) {
+                        if !self.face(last.0).has_color_bitmaps() && self.face(last.0).has_char(ch) {
                             (last.0, last.1, last.2)
                         } else {
                             self.resolve_face_for_char(
                                 ch,
+                                next_ch,
                                 primary_id,
                                 syn_i,
                                 syn_b,
@@ -900,6 +1092,7 @@ impl FontSet {
                     } else {
                         self.resolve_face_for_char(
                             ch,
+                            next_ch,
                             primary_id,
                             syn_i,
                             syn_b,
@@ -930,6 +1123,7 @@ impl FontSet {
                             shaper_buf,
                             &mut glyphs,
                             &mut total_advance_px,
+                            &mut has_color_glyphs,
                         );
                     }
                 } else {
@@ -944,6 +1138,7 @@ impl FontSet {
                             shaper_buf,
                             &mut glyphs,
                             &mut total_advance_px,
+                            &mut has_color_glyphs,
                         );
                     }
                 }
@@ -954,6 +1149,7 @@ impl FontSet {
             glyphs,
             total_advance_px,
             baseline_offset_px,
+            has_color_glyphs,
         }
     }
 
@@ -969,11 +1165,13 @@ impl FontSet {
         shaper_buf: &mut Buffer,
         out: &mut Vec<ShapedGlyph>,
         total_advance_px: &mut f32,
+        has_color_glyphs: &mut bool,
     ) {
         if slice.is_empty() {
             return;
         }
         let face = self.face(font_id);
+        let is_color = face.has_color_bitmaps;
         shaper_buf.clear();
         shaper_buf.push_str(slice);
         shaper_buf.set_direction(if is_rtl {
@@ -994,6 +1192,9 @@ impl FontSet {
             let x_offset = pos.x_offset as f32 * unit_scale;
             let y_offset = pos.y_offset as f32 * unit_scale;
             *total_advance_px += x_advance;
+            if is_color {
+                *has_color_glyphs = true;
+            }
             out.push(ShapedGlyph {
                 font_id,
                 glyph_id: info.glyph_id,
@@ -1002,6 +1203,7 @@ impl FontSet {
                 y_offset,
                 synthetic_italic,
                 synthetic_bold,
+                is_color,
             });
         }
     }
@@ -1061,6 +1263,184 @@ pub(super) fn quantize_subpixel_x(px_x: f32, px_size: u16) -> (f32, u8) {
 
 pub(super) fn is_visible_text_char(c: char) -> bool {
     !c.is_control() && !matches!(c, '\u{00ad}' | '\u{200b}' | '\u{2060}' | '\u{feff}')
+}
+
+fn is_emoji_continuation(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200c}'
+            | '\u{200d}'
+            | '\u{fe0f}'
+            | '\u{20e3}'
+            | '\u{1f3fb}'..='\u{1f3ff}'
+            | '\u{e0020}'..='\u{e007f}'
+    )
+}
+
+fn is_emoji_preferred(c: char, next_ch: Option<char>) -> bool {
+    if next_ch == Some('\u{fe0f}') && !c.is_ascii_alphanumeric() && !matches!(c, '#' | '*') {
+        return true;
+    }
+    if next_ch == Some('\u{fe0f}') && (c.is_ascii_digit() || matches!(c, '#' | '*')) {
+        // Keycap sequence base (e.g. 1️⃣, #️⃣, *️⃣)
+        return true;
+    }
+    let cp = c as u32;
+    matches!(
+        cp,
+        0x1F000..=0x1FAFF
+            | 0x231A..=0x231B
+            | 0x23E9..=0x23F3
+            | 0x23F8..=0x23FA
+            | 0x25FD..=0x25FE
+            | 0x2600..=0x26FF
+            | 0x2700..=0x27BF
+            | 0x2934..=0x2935
+            | 0x2B05..=0x2B07
+            | 0x2B1B..=0x2B1C
+            | 0x2B50
+            | 0x2B55
+            | 0x3030
+            | 0x303D
+            | 0x3297
+            | 0x3299
+    )
+}
+
+fn decode_png_rgba(png_bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png_bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0u8; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let w = info.width as usize;
+    let h = info.height as usize;
+    let raw = &buf[..info.buffer_size()];
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => raw.to_vec(),
+        png::ColorType::Rgb => {
+            let mut out = Vec::with_capacity(w * h * 4);
+            for px in raw.chunks_exact(3) {
+                out.extend_from_slice(&[px[0], px[1], px[2], 255]);
+            }
+            out
+        }
+        png::ColorType::GrayscaleAlpha => {
+            let mut out = Vec::with_capacity(w * h * 4);
+            for px in raw.chunks_exact(2) {
+                out.extend_from_slice(&[px[0], px[0], px[0], px[1]]);
+            }
+            out
+        }
+        png::ColorType::Grayscale => {
+            let mut out = Vec::with_capacity(w * h * 4);
+            for &g in raw {
+                out.extend_from_slice(&[g, g, g, 255]);
+            }
+            out
+        }
+        png::ColorType::Indexed => return None,
+    };
+    if rgba.len() < w.checked_mul(h)?.checked_mul(4)? {
+        return None;
+    }
+    Some((w, h, rgba))
+}
+
+/// Premultiplied-alpha box/bilinear resampling so high-resolution emoji strikes (e.g. 160x160
+/// `sbix` or 136x128 `CBDT`) downscale smoothly without dark edge halos.
+fn resample_rgba(
+    src: &[u8],
+    src_w: usize,
+    src_h: usize,
+    dst_w: usize,
+    dst_h: usize,
+) -> Vec<u8> {
+    let mut out = vec![0u8; dst_w * dst_h * 4];
+    let scale_x = src_w as f32 / dst_w as f32;
+    let scale_y = src_h as f32 / dst_h as f32;
+    if scale_x >= 1.0 && scale_y >= 1.0 {
+        for dy in 0..dst_h {
+            let sy0 = dy as f32 * scale_y;
+            let sy1 = ((dy + 1) as f32 * scale_y).min(src_h as f32);
+            let iy0 = sy0.floor() as usize;
+            let iy1 = (sy1.ceil() as usize).min(src_h);
+            for dx in 0..dst_w {
+                let sx0 = dx as f32 * scale_x;
+                let sx1 = ((dx + 1) as f32 * scale_x).min(src_w as f32);
+                let ix0 = sx0.floor() as usize;
+                let ix1 = (sx1.ceil() as usize).min(src_w);
+                let mut pr = 0.0f32;
+                let mut pg = 0.0f32;
+                let mut pb = 0.0f32;
+                let mut pa = 0.0f32;
+                let mut wsum = 0.0f32;
+                for sy in iy0..iy1 {
+                    let wy = ((sy + 1) as f32).min(sy1) - (sy as f32).max(sy0);
+                    let row = sy * src_w;
+                    for sx in ix0..ix1 {
+                        let wx = ((sx + 1) as f32).min(sx1) - (sx as f32).max(sx0);
+                        let w = wx * wy;
+                        let off = (row + sx) * 4;
+                        let a = src[off + 3] as f32 * (1.0 / 255.0);
+                        pr += src[off] as f32 * a * w;
+                        pg += src[off + 1] as f32 * a * w;
+                        pb += src[off + 2] as f32 * a * w;
+                        pa += a * w;
+                        wsum += w;
+                    }
+                }
+                let dst_off = (dy * dst_w + dx) * 4;
+                if wsum > 0.0 && pa > 1e-6 {
+                    let inv_a = 1.0 / pa;
+                    out[dst_off] = (pr * inv_a).round().clamp(0.0, 255.0) as u8;
+                    out[dst_off + 1] = (pg * inv_a).round().clamp(0.0, 255.0) as u8;
+                    out[dst_off + 2] = (pb * inv_a).round().clamp(0.0, 255.0) as u8;
+                    out[dst_off + 3] = ((pa / wsum) * 255.0).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    } else {
+        for dy in 0..dst_h {
+            let fy = ((dy as f32 + 0.5) * scale_y - 0.5).clamp(0.0, (src_h - 1) as f32);
+            let y0 = fy.floor() as usize;
+            let y1 = (y0 + 1).min(src_h - 1);
+            let ty = fy - y0 as f32;
+            for dx in 0..dst_w {
+                let fx = ((dx as f32 + 0.5) * scale_x - 0.5).clamp(0.0, (src_w - 1) as f32);
+                let x0 = fx.floor() as usize;
+                let x1 = (x0 + 1).min(src_w - 1);
+                let tx = fx - x0 as f32;
+                let weights = [
+                    ((y0, x0), (1.0 - tx) * (1.0 - ty)),
+                    ((y0, x1), tx * (1.0 - ty)),
+                    ((y1, x0), (1.0 - tx) * ty),
+                    ((y1, x1), tx * ty),
+                ];
+                let mut pr = 0.0f32;
+                let mut pg = 0.0f32;
+                let mut pb = 0.0f32;
+                let mut pa = 0.0f32;
+                for &((sy, sx), w) in &weights {
+                    let off = (sy * src_w + sx) * 4;
+                    let a = src[off + 3] as f32 * (1.0 / 255.0);
+                    pr += src[off] as f32 * a * w;
+                    pg += src[off + 1] as f32 * a * w;
+                    pb += src[off + 2] as f32 * a * w;
+                    pa += a * w;
+                }
+                let dst_off = (dy * dst_w + dx) * 4;
+                if pa > 1e-6 {
+                    let inv_a = 1.0 / pa;
+                    out[dst_off] = (pr * inv_a).round().clamp(0.0, 255.0) as u8;
+                    out[dst_off + 1] = (pg * inv_a).round().clamp(0.0, 255.0) as u8;
+                    out[dst_off + 2] = (pb * inv_a).round().clamp(0.0, 255.0) as u8;
+                    out[dst_off + 3] = (pa * 255.0).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
+    out
 }
 
 fn dilate_bold_bitmap(
@@ -1277,7 +1657,7 @@ mod tests {
         };
         let fonts = FontSet::load(&font_path).expect("load system font");
         let face = fonts.face(0);
-        let font_ref = FontRef::from_index(face.data.as_slice(), 0).expect("valid font");
+        let font_ref = FontRef::from_index(face.data.as_ref().as_ref(), 0).expect("valid font");
         let outlines = font_ref.outline_glyphs();
         if outlines.format() == Some(OutlineGlyphFormat::Glyf) && !outlines.require_interpreter() {
             assert!(face.use_autohint);
@@ -1294,5 +1674,29 @@ mod tests {
             assert!(r.width > 0 && r.height > 0);
         }
         assert!(face.hinters.borrow().contains_key(&16));
+    }
+
+    #[test]
+    fn emoji_preference_and_premultiplied_resample_preserve_edges() {
+        assert!(is_emoji_preferred('😀', None));
+        assert!(is_emoji_preferred('🚀', None));
+        assert!(is_emoji_preferred('❤', Some('\u{fe0f}')));
+        assert!(is_emoji_preferred('1', Some('\u{fe0f}')));
+        assert!(!is_emoji_preferred('1', None));
+        assert!(!is_emoji_preferred('A', None));
+        assert!(!is_emoji_preferred('س', None));
+
+        // 2x2 image: left column opaque bright red, right column transparent black.
+        // Premultiplied downscale to 1x1 must keep RGB pure red (255,0,0) with ~50% alpha,
+        // NOT darkened to (128,0,0).
+        let src = [
+            255, 0, 0, 255, 0, 0, 0, 0, //
+            255, 0, 0, 255, 0, 0, 0, 0, //
+        ];
+        let dst = resample_rgba(&src, 2, 2, 1, 1);
+        assert_eq!(dst[0], 255);
+        assert_eq!(dst[1], 0);
+        assert_eq!(dst[2], 0);
+        assert!((dst[3] as i32 - 128).abs() <= 1);
     }
 }

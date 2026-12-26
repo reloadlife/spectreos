@@ -455,6 +455,7 @@ impl Renderer {
             self.flush_vertices(scissor, size, scale)?;
         }
         self.images.clear();
+        self.color_glyphs.clear();
         self.pending_images.clear();
         self.image_reset = true;
         self.image_reset_this_frame = true;
@@ -462,6 +463,97 @@ impl Renderer {
         self.image_dirty_rows = Some((0, IMAGE_ATLAS));
         self.pack_image(image)
             .ok_or_else(|| "Images in this frame exceed the bounded Bhoo image atlas".into())
+    }
+
+    fn pack_color_glyph(&mut self, key: u64) -> Option<Glyph> {
+        if let Some(&g) = self.color_glyphs.get(&key) {
+            return Some(g);
+        }
+        let (font_id, glyph_id, px_size, _, _) = unpack_glyph_key(key);
+        let Some(r) = self.fonts.face(font_id).rasterize_color_glyph(glyph_id, px_size) else {
+            self.color_glyphs.insert(key, Glyph::EMPTY);
+            return Some(Glyph::EMPTY);
+        };
+        let (w, h) = (r.width, r.height);
+        if w == 0 || h == 0 {
+            self.color_glyphs.insert(key, Glyph::EMPTY);
+            return Some(Glyph::EMPTY);
+        }
+        const PAD: usize = 16;
+        let [mut x, mut y, mut shelf_height] = self.image_shelf;
+        if x < PAD {
+            x = PAD;
+        }
+        if y < PAD {
+            y = PAD;
+        }
+        if x + w + PAD > IMAGE_ATLAS {
+            x = PAD;
+            y += shelf_height + PAD;
+            shelf_height = 0;
+        }
+        if y + h + PAD > IMAGE_ATLAS || w + PAD * 2 > IMAGE_ATLAS {
+            return None;
+        }
+        let (data, _) = premultiply_rgba(&r.rgba);
+        self.pending_images.push(PendingAtlasRect {
+            x,
+            y,
+            w,
+            h,
+            data,
+        });
+        merge_rows(
+            &mut self.image_dirty_rows,
+            y.saturating_sub(1),
+            (y + h + 1).min(IMAGE_ATLAS),
+        );
+        self.image_shelf = [x + w + PAD, y, shelf_height.max(h)];
+        let inv_atlas = 1.0 / IMAGE_ATLAS as f32;
+        let g = Glyph {
+            left: r.left,
+            top: r.top,
+            width: w,
+            height: h,
+            uv: [
+                (x as f32 + 0.5) * inv_atlas,
+                (y as f32 + 0.5) * inv_atlas,
+                (x as f32 + w as f32 - 0.5) * inv_atlas,
+                (y as f32 + h as f32 - 0.5) * inv_atlas,
+            ],
+        };
+        self.color_glyphs.insert(key, g);
+        Some(g)
+    }
+
+    pub(super) fn ensure_color_glyph(
+        &mut self,
+        key: u64,
+        size: [u32; 2],
+        scale: f32,
+    ) -> Result<Glyph> {
+        if let Some(&g) = self.color_glyphs.get(&key) {
+            return Ok(g);
+        }
+        if let Some(g) = self.pack_color_glyph(key) {
+            return Ok(g);
+        }
+        if self.image_reset_this_frame {
+            return Err("Color glyphs in this frame exceed the bounded Bhoo image atlas".into());
+        }
+        if self.has_pending_geometry() {
+            let scissor = self.current_gpu_scissor();
+            self.flush_vertices(scissor, size, scale)?;
+        }
+        self.images.clear();
+        self.color_glyphs.clear();
+        self.pending_images.clear();
+        self.image_reset = true;
+        self.image_reset_this_frame = true;
+        self.image_shelf = [16, 16, 0];
+        self.image_dirty_rows = Some((0, IMAGE_ATLAS));
+        self.pack_color_glyph(key)
+            .ok_or_else(|| "Color glyphs in this frame exceed the bounded Bhoo image atlas".into())
     }
 }
 

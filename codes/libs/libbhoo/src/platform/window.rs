@@ -668,12 +668,20 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
             self.next_font_check = now + Duration::from_secs(1);
             let fc_start = self.profiler.is_some().then(Instant::now);
             let font = crate::SystemFont::load_session();
+            let emoji_font = crate::load_session_emoji_font();
             if let Some(t0) = fc_start {
                 self.pending_font_check_us = Some(t0.elapsed().as_micros().min(u32::MAX as u128) as u32);
             }
+            let mut font_changed = false;
             if self.ui.text_metrics.system_font != font {
                 self.ui.text_metrics.system_font = font;
-                if let Some(graphics) = &self.graphics {
+                font_changed = true;
+            }
+            if let Some(graphics) = self.graphics.as_mut() {
+                if graphics.renderer.set_emoji_font(emoji_font.as_deref()) {
+                    font_changed = true;
+                }
+                if font_changed {
                     graphics.window.request_redraw();
                 }
             }
