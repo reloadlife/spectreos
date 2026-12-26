@@ -185,8 +185,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             )
             .clicked
             {
-                self.shade_stage = 1;
-                self.shade_anim.set(1.0, now, 0.38, 0.28);
+                self.settle_shade(1, now);
             }
             if f.target(TILE_ID + 1, all_apps_rect, "All apps", true, Role::Button)
                 .clicked

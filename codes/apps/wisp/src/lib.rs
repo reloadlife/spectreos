@@ -19,6 +19,7 @@ mod apps;
 mod viewfinder;
 mod home_layout;
 mod metro_home;
+mod metro_center;
 mod icons;
 mod settings_apps;
 use home_layout::{HomeApp, HomeCell, HomeLayout};
@@ -4968,6 +4969,23 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         }
         let from = self.shade_anim.value;
         let target = stage as f32;
+        if self.sys.metro_launcher {
+            use bhoo::systems::metro::drawer;
+            let settings = self.mode == ShellMode::Fullscreen(AppId::Settings);
+            let duration = if settings && stage == 2 && from >= 1.0 {
+                drawer::SETTINGS_EXPAND_MS
+            } else if settings && stage == 0 && from > 1.0 {
+                drawer::SETTINGS_CLOSE_MS
+            } else if from >= 1.0 && stage > 0 {
+                drawer::EXPAND_MS
+            } else {
+                drawer::CLOSE_MS
+            };
+            self.shade_stage = stage;
+            let seconds = f64::from(duration) / 1000.0;
+            self.shade_anim.set(target, now, seconds, seconds);
+            return;
+        }
         let open_duration = if stage == 2 {
             motion::shade_fling_duration(from, target, velocity_px_s, 0.38, 0.18)
         } else {
@@ -5508,7 +5526,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 return (PressContext::QsGrid, ActiveGesture::None);
             }
             // Notification list / card swipe in Stage 1
-            if s2 < 0.55 {
+            if self.sys.metro_launcher || s2 < 0.55 {
                 let in_notifs =
                     self.last_notif_container.width > 0.0 && self.last_notif_container.contains(pt);
                 let mut hit_notif = None;
@@ -5778,7 +5796,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         now: f64,
         dt: f32,
     ) -> bool {
-        let shade_span = (phone.height * 0.34).clamp(235.0, 305.0);
+        let shade_span = if self.sys.metro_launcher { phone.height.max(1.0) } else { (phone.height * 0.34).clamp(235.0, 305.0) };
         let drawer_span = (phone.height * 0.50).clamp(260.0, 440.0);
         let widgets_span = (phone.height * 0.55).clamp(280.0, 460.0);
         let mut suppress_child_input = false;
@@ -6115,7 +6133,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                                 let (cur_s, max_s) =
                                     self.current_scroll_and_max(ScrollTarget::ShadeNotifs);
                                 let scroll_instead = in_notifs
-                                    && self.shade_anim.value <= 1.12
+                                    && (self.sys.metro_launcher || self.shade_anim.value <= 1.12)
                                     && max_s > 1.0
                                     && ((dy < 0.0 && cur_s < max_s - 1.0)
                                         || (dy > 0.0 && cur_s > 1.0));
@@ -6721,7 +6739,12 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                     let max_stage = (start_stage + 1).min(2);
                     let open_velocity = if start_stage == 0 { 320.0 } else { 360.0 };
                     let expanded_threshold = if start_stage == 2 { 1.75 } else { 1.30 };
-                    let stage = if vy < -360.0 {
+                    let stage = if self.sys.metro_launcher && start_stage < 2 && v <= 1.0 {
+                        let travel = (v - f32::from(start_stage)) * phone.height;
+                        u8::from(bhoo::systems::metro::drawer::Drawer::opens(
+                            start_stage == 1, phone.height, travel, vy / 1000.0,
+                        ))
+                    } else if vy < -360.0 {
                         min_stage
                     } else if vy > open_velocity {
                         max_stage
@@ -7472,7 +7495,21 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             // - Expanding: TOUCH_RESPONSE (crisp initial acceleration, long smooth settle)
             // - Collapsing QS -> Shade: FAST_OUT_SLOW_IN
             // - Collapsing to closed: PANEL_CLOSE_ACCELERATED
-            let shade_easing = if self.shade_anim.target > self.shade_anim.from {
+            use bhoo::systems::metro::drawer;
+            let shade_easing: fn(f32) -> f32 = if self.sys.metro_launcher {
+                let settings = self.mode == ShellMode::Fullscreen(AppId::Settings);
+                if settings && self.shade_anim.from >= 1.0 && self.shade_anim.target == 2.0 {
+                    |t| drawer::SETTINGS_EXPAND.sample(t)
+                } else if settings && self.shade_anim.from > 1.0 && self.shade_anim.target == 0.0 {
+                    |t| drawer::SETTINGS_CLOSE.sample(t)
+                } else if self.shade_anim.from >= 1.0 && self.shade_anim.target >= 1.0 {
+                    |t| drawer::EXPAND.sample(t)
+                } else if self.shade_anim.target == 0.0 {
+                    |t| drawer::CLOSE.sample(t)
+                } else {
+                    |t| drawer::RELEASE.sample(t)
+                }
+            } else if self.shade_anim.target > self.shade_anim.from {
                 motion::touch_response
             } else if self.shade_stage == 1 && self.shade_anim.from > 1.0 {
                 motion::fast_out_slow_in
@@ -7999,6 +8036,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             && (self.shade_dismiss_motion
                 || (self.shade_anim.target == 0.0 && self.shade_anim.from > 0.0));
         let shade_occludes_below = shade_visible
+            && (!self.sys.metro_launcher || shade_s1 >= 1.0)
             && !opening_from_shade
             && !live_wayland
             && active_transition_t.is_none()
@@ -10255,7 +10293,19 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             self.last_home_icon_rects.clear();
             self.last_dock_icon_rects.clear();
             self.last_ws_widget_rects.clear();
+            let pulling = self.notification_shade_visible() && !f.reduced_motion()
+                && self.sys.anim_scale() > 0.01;
+            if pulling {
+                let height = phone.height * 360.0 / phone.width.max(1.0);
+                let panel = bhoo::systems::metro::drawer::Drawer::new(height, self.shade_anim.value, 1.0);
+                let pivot = [phone.x + phone.width * 0.5, phone.y + phone.height - nav_h];
+                f.paint_rect(phone, 0.0, bhoo::systems::metro::BLACK);
+                f.push_transform(pivot, [0.0; 2], [panel.backdrop_scale(); 2], 0.0);
+            }
             self.render_metro_home(f, phone, status_h, nav_h, now, hidden_app, ext_alpha);
+            if pulling {
+                f.pop_transform();
+            }
             if self.drawer_anim.value > 0.005 || self.drawer_open {
                 self.render_app_drawer(f, phone, status_h, nav_h, pointer, now);
             }
@@ -12755,6 +12805,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         pointer_down: bool,
         now: f64,
     ) {
+        if self.sys.metro_launcher && !self.qs_edit_open && !self.lockscreen.locked {
+            self.render_metro_center(f, phone, now);
+            return;
+        }
         let p = self.sys.palette();
         let stage = self.shade_anim.value.clamp(0.0, 2.0);
         let s1 = stage.clamp(0.0, 1.0); // 0.0 = Closed -> 1.0 = Notification Shade
@@ -13937,69 +13991,73 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         }
 
         if r.clicked {
-            self.trigger_haptic(services::HapticEffect::Click);
-            match kind {
-                QsTileKind::Wifi => {
-                    self.sys.wifi_enabled = !self.sys.wifi_enabled;
-                    self.sys.wifi_error = None;
-                    if !self.sys.wifi_enabled {
-                        self.sys.wifi_connected = false;
-                        self.sys.wifi_signal = 0;
-                    }
+            self.activate_quick_action(kind, now);
+        }
+    }
+
+    fn activate_quick_action(&mut self, kind: QsTileKind, now: f64) {
+        self.trigger_haptic(services::HapticEffect::Click);
+        match kind {
+            QsTileKind::Wifi => {
+                self.sys.wifi_enabled = !self.sys.wifi_enabled;
+                self.sys.wifi_error = None;
+                if !self.sys.wifi_enabled {
+                    self.sys.wifi_connected = false;
+                    self.sys.wifi_signal = 0;
                 }
-                QsTileKind::Bluetooth => {
-                    self.sys.bluetooth_enabled = !self.sys.bluetooth_enabled;
-                    self.sys.bluetooth_error = None;
-                }
-                QsTileKind::Flashlight => {
-                    self.sys.flashlight_on = !self.sys.flashlight_on;
-                    self.show_toast(
-                        if self.sys.flashlight_on {
-                            "Flashlight on"
-                        } else {
-                            "Flashlight off"
-                        },
-                        now,
-                    );
-                }
-                QsTileKind::Shiraz => {
-                    self.sys.shiraz_enabled = !self.sys.shiraz_enabled;
-                    self.sys.save_persisted_settings();
-                    self.show_toast(
-                        if self.sys.shiraz_enabled {
-                            "Enabling Shiraz & optimizing memory…"
-                        } else {
-                            "Disabling Shiraz"
-                        },
-                        now,
-                    );
-                }
-                QsTileKind::Alarm => self.open_app(AppId::Clock, now),
-                QsTileKind::Airplane => {
-                    self.sys.set_airplane_mode(!self.sys.airplane_mode);
-                }
-                QsTileKind::AutoRotate => self.sys.auto_rotate = !self.sys.auto_rotate,
-                QsTileKind::BatterySaver => self.sys.battery_saver = !self.sys.battery_saver,
-                QsTileKind::DarkTheme => self.sys.dark_theme = !self.sys.dark_theme,
-                QsTileKind::Dnd => self.sys.dnd_enabled = !self.sys.dnd_enabled,
-                QsTileKind::ScreenRecord => {
-                    self.sys.screen_record = !self.sys.screen_record;
-                    self.show_toast(
-                        if self.sys.screen_record {
-                            "Screen recording started"
-                        } else {
-                            "Screen recording saved"
-                        },
-                        now,
-                    );
-                }
-                QsTileKind::NightLight => self.sys.night_light = !self.sys.night_light,
-                QsTileKind::CameraAccess => self.sys.camera_access = !self.sys.camera_access,
-                QsTileKind::MicAccess => self.sys.mic_access = !self.sys.mic_access,
-                QsTileKind::Aod => self.sys.aod = !self.sys.aod,
-                QsTileKind::Hotspot => self.sys.hotspot = !self.sys.hotspot,
-                QsTileKind::DeviceControls => {}
             }
+            QsTileKind::Bluetooth => {
+                self.sys.bluetooth_enabled = !self.sys.bluetooth_enabled;
+                self.sys.bluetooth_error = None;
+            }
+            QsTileKind::Flashlight => {
+                self.sys.flashlight_on = !self.sys.flashlight_on;
+                self.show_toast(
+                    if self.sys.flashlight_on {
+                        "Flashlight on"
+                    } else {
+                        "Flashlight off"
+                    },
+                    now,
+                );
+            }
+            QsTileKind::Shiraz => {
+                self.sys.shiraz_enabled = !self.sys.shiraz_enabled;
+                self.sys.save_persisted_settings();
+                self.show_toast(
+                    if self.sys.shiraz_enabled {
+                        "Enabling Shiraz & optimizing memory…"
+                    } else {
+                        "Disabling Shiraz"
+                    },
+                    now,
+                );
+            }
+            QsTileKind::Alarm => self.open_app(AppId::Clock, now),
+            QsTileKind::Airplane => {
+                self.sys.set_airplane_mode(!self.sys.airplane_mode);
+            }
+            QsTileKind::AutoRotate => self.sys.auto_rotate = !self.sys.auto_rotate,
+            QsTileKind::BatterySaver => self.sys.battery_saver = !self.sys.battery_saver,
+            QsTileKind::DarkTheme => self.sys.dark_theme = !self.sys.dark_theme,
+            QsTileKind::Dnd => self.sys.dnd_enabled = !self.sys.dnd_enabled,
+            QsTileKind::ScreenRecord => {
+                self.sys.screen_record = !self.sys.screen_record;
+                self.show_toast(
+                    if self.sys.screen_record {
+                        "Screen recording started"
+                    } else {
+                        "Screen recording saved"
+                    },
+                    now,
+                );
+            }
+            QsTileKind::NightLight => self.sys.night_light = !self.sys.night_light,
+            QsTileKind::CameraAccess => self.sys.camera_access = !self.sys.camera_access,
+            QsTileKind::MicAccess => self.sys.mic_access = !self.sys.mic_access,
+            QsTileKind::Aod => self.sys.aod = !self.sys.aod,
+            QsTileKind::Hotspot => self.sys.hotspot = !self.sys.hotspot,
+            QsTileKind::DeviceControls => {}
         }
     }
 

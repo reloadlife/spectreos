@@ -285,8 +285,8 @@ const SEARCH_INDEX: &[SearchIndexEntry] = &[
         target: || SettingsPage::Notifications,
     },
     SearchIndexEntry {
-        title: "Home launcher",
-        summary: Some("Choose Wisp or Metro tiles"),
+        title: "Windows Phone style",
+        summary: Some("Metro home and notification center"),
         breadcrumb: "Display",
         keywords: "home launcher start screen metro tiles windows phone",
         target: || SettingsPage::Display,
@@ -3006,10 +3006,11 @@ impl SettingsApp {
                         paint_pref_switch(f, id_base + 325, Rect { x, y, width: w, height: 60.0 }, "Do Not Disturb", Some(if sys.dnd_enabled { "On" } else { "Off" }), &mut sys.dnd_enabled, p);
                     }
                     SettingsPage::Display => {
-                        let launcher = if sys.metro_launcher { "Metro tiles (Windows Phone style)" } else { "Wisp launcher" };
-                        if paint_pref_row(f, id_base + 337, Rect { x, y, width: w, height: 64.0 }, "Home launcher", launcher, p) {
-                            sys.metro_launcher = !sys.metro_launcher;
-                        }
+                        paint_pref_switch(
+                            f, id_base + 337, Rect { x, y, width: w, height: 64.0 },
+                            "Windows Phone style", Some("Metro home and notification center"),
+                            &mut sys.metro_launcher, p,
+                        );
                         y += 66.0;
                         f.paint_system_icon(Rect { x: x + 6.0, y: y + 1.0, width: 20.0, height: 20.0 }, SystemIcon::Sun, p.primary);
                         f.styled_text(Rect { x: x + 34.0, y, width: w - 88.0, height: 22.0 }, "Brightness level", p.on_surface, text_style(15.0, 500, 0));

@@ -3293,3 +3293,63 @@ fn metro_home_opens_notifications_drawer_and_settings_from_touch() {
         AppTransition::Opening { app: AppId::Settings, from_icon: true, .. }
     ));
 }
+
+#[test]
+fn metro_action_center_uses_pinned_actions_and_real_notification_targets() {
+    let mut ui = Ui::default();
+    let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+    shell.sys.metro_launcher = true;
+    shell.shade_stage = 1;
+    shell.shade_anim.snap(1.0);
+    shell.qs_tiles.retain(|kind| *kind != QsTileKind::Dnd);
+    shell.qs_tiles.insert(0, QsTileKind::Dnd);
+    let touch = PointerKind::Touch;
+    let tap = |ui: &mut Ui, shell: &mut LauncherDemo, label: &str, time: f64| {
+        let bounds = ui.semantics().iter().find(|node| node.label.as_ref() == label && node.enabled)
+            .unwrap_or_else(|| panic!("missing target {label}")).bounds;
+        let point = [bounds.x + bounds.width * 0.5, bounds.y + bounds.height * 0.5];
+        step(ui, shell, time, Some(point), true, false, touch);
+        step(ui, shell, time + 0.05, Some(point), false, true, touch);
+    };
+    step(&mut ui, &mut shell, 0.0, None, false, false, touch);
+    let initial = shell.sys.dnd_enabled;
+    tap(&mut ui, &mut shell, "Do Not Disturb", 0.1);
+    assert_ne!(shell.sys.dnd_enabled, initial);
+    tap(&mut ui, &mut shell, "Expand", 0.3);
+    step(&mut ui, &mut shell, 0.8, None, false, false, touch);
+    assert_eq!(shell.shade_stage, 2);
+    assert!(!shell.last_notif_rects.is_empty());
+    tap(&mut ui, &mut shell, "Collapse", 0.9);
+    step(&mut ui, &mut shell, 1.4, None, false, false, touch);
+    assert_eq!(shell.shade_stage, 1);
+    tap(&mut ui, &mut shell, "Clear all notifications", 1.5);
+    assert!(shell.notifications.iter().all(|item| item.ongoing));
+    tap(&mut ui, &mut shell, "All settings", 1.7);
+    assert_eq!(shell.mode, ShellMode::Fullscreen(AppId::Settings));
+    shell.settings_app.navigate(settings::SettingsPage::Display, 1.9);
+    step(&mut ui, &mut shell, 2.8, None, false, false, touch);
+    // Tapping this switch would persist the launcher choice for other tests.
+    assert!(ui.semantics().iter().any(|node| {
+        node.label.as_ref() == "Windows Phone style" && node.role == Role::Switch && node.enabled
+    }));
+}
+
+#[test]
+fn metro_pull_tracks_finger_and_notification_opens_app() {
+    let mut ui = Ui::default();
+    let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+    shell.sys.metro_launcher = true;
+    let touch = PointerKind::Touch;
+    step(&mut ui, &mut shell, 0.0, None, false, false, touch);
+    step(&mut ui, &mut shell, 0.1, Some([200., 10.]), true, false, touch);
+    step(&mut ui, &mut shell, 0.3, Some([200., 433.]), false, false, touch);
+    assert!((shell.shade_anim.value - 0.5).abs() < 0.03);
+    step(&mut ui, &mut shell, 0.4, Some([200., 433.]), false, true, touch);
+    step(&mut ui, &mut shell, 0.9, None, false, false, touch);
+    assert_eq!(shell.shade_stage, 1);
+    let bounds = shell.last_notif_rects[0].2;
+    let point = [bounds.x + 80., bounds.y + 30.];
+    step(&mut ui, &mut shell, 1.0, Some(point), true, false, touch);
+    step(&mut ui, &mut shell, 1.05, Some(point), false, true, touch);
+    assert!(matches!(shell.app_transition, AppTransition::Opening { from_shade: true, .. }));
+}
