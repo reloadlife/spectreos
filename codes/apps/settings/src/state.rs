@@ -365,6 +365,7 @@ impl DeviceRuntimeInfo {
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
+    pub metro: bool,
     pub primary: Color,
     pub primary_dark: Color,
     pub on_primary: Color,
@@ -508,6 +509,7 @@ pub struct SystemState {
     pub screen_timeout_idx: usize,
     pub nav_mode: NavMode,
     pub recents_animation: RecentsAnimation,
+    pub metro_launcher: bool,
     pub grid_idx: usize,
     pub themed_icons: bool,
     pub themed_drawer_icons: bool,
@@ -621,6 +623,7 @@ impl Default for SystemState {
             screen_timeout_idx: lock_cfg.timeout_idx,
             nav_mode: NavMode::Gestural,
             recents_animation: RecentsAnimation::Slide,
+            metro_launcher: false,
             grid_idx: 0,
             themed_icons: true,
             themed_drawer_icons: false,
@@ -725,6 +728,7 @@ impl SystemState {
                     ),
                 };
             Palette {
+                metro: false,
                 primary,
                 primary_dark,
                 on_primary,
@@ -772,6 +776,7 @@ impl SystemState {
                     ),
                 };
             Palette {
+                metro: false,
                 primary,
                 primary_dark,
                 on_primary: Color(0xFF, 0xFF, 0xFF, 255),
@@ -803,6 +808,24 @@ impl SystemState {
             palette.on_primary_container = if self.dark_theme { blend(255, 0.28) } else { blend(0, 0.31) };
         }
         palette
+    }
+
+    /// Settings has its own Metro surfaces. Other apps keep their palettes.
+    pub fn settings_palette(&self) -> Palette {
+        use bhoo::systems::metro::{BLACK, WHITE, BLUE, MUTED};
+        let mut p = self.palette();
+        if self.metro_launcher {
+            p.metro = true;
+            p.settings_bg = if p.dark { BLACK } else { WHITE };
+            p.on_surface = if p.dark { WHITE } else { BLACK };
+            p.on_surface_variant = if p.dark { MUTED } else { Color(80, 80, 80, 255) };
+            p.primary = if p.dark { BLUE } else { Color(30, 78, 186, 255) };
+            p.on_primary = WHITE;
+            p.surface_container = if p.dark { Color(55, 55, 55, 255) } else { Color(220, 220, 220, 255) };
+            p.card_pure = p.surface_container;
+            p.card_elevated = p.surface_container;
+        }
+        p
     }
 
     pub fn grid_dims(&self) -> (usize, usize) {
@@ -882,6 +905,7 @@ impl SystemState {
                     "show_battery_pct={}\n",
                     "nav_mode={}\n",
                     "recents_animation={}\n",
+                    "metro_launcher={}\n",
                     "clock_pos={}\n",
                     "double_tap_sleep={}\n",
                     "torch_power_longpress={}\n",
@@ -932,6 +956,7 @@ impl SystemState {
                 self.show_battery_pct,
                 nav_str,
                 self.recents_animation.label(),
+                self.metro_launcher,
                 clock_str,
                 self.double_tap_sleep,
                 self.torch_power_longpress,
@@ -1022,6 +1047,7 @@ impl SystemState {
                         "notification_history_enabled" => self.notification_history_enabled = b,
                         "battery_saver" => self.battery_saver = b,
                         "show_battery_pct" => self.show_battery_pct = b,
+                        "metro_launcher" => self.metro_launcher = b,
                         "recents_cube" if b => self.recents_animation = RecentsAnimation::Cube,
                         "recents_animation" => {
                             self.recents_animation = match v {

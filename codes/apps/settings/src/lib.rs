@@ -305,6 +305,13 @@ const SEARCH_INDEX: &[SearchIndexEntry] = &[
         target: || SettingsPage::Notifications,
     },
     SearchIndexEntry {
+        title: "Windows Phone style",
+        summary: Some("Metro home and notification center"),
+        breadcrumb: "Display",
+        keywords: "home launcher start screen metro tiles windows phone",
+        target: || SettingsPage::Display,
+    },
+    SearchIndexEntry {
         title: "Dark theme",
         summary: Some("Use dark background across system UI"),
         breadcrumb: "Display",
@@ -864,7 +871,7 @@ impl SettingsApp {
         pointer: Option<[f32; 2]>,
         ctx: &SettingsHostContext<'_>,
     ) -> SettingsAction {
-        let p = sys.palette();
+        let p = sys.settings_palette();
         let now = f.time();
         let scale = sys.anim_scale();
         let reduced = f.reduced_motion() || scale <= 0.01;
@@ -885,7 +892,9 @@ impl SettingsApp {
 
         let mut active_trans: Option<(SettingsTransition, f32)> = None;
         if let Some(ref tr) = self.transition {
-            let base_dur = if tr.is_search {
+            let base_dur = if p.metro {
+                f64::from(bhoo::systems::metro::motion::SETTINGS_PAGE_MS) / 1000.0
+            } else if tr.is_search {
                 if tr.is_push { 0.28 } else { 0.22 }
             } else if tr.is_push {
                 0.30
@@ -924,7 +933,24 @@ impl SettingsApp {
         f.within(bounds, |f| {
             if let Some((tr, raw)) = active_trans {
                 let e = emphasized_decelerate(raw);
-                if tr.is_search {
+                if p.metro {
+                    use bhoo::systems::metro::motion;
+                    let (outgoing, incoming) = motion::settings_page(raw * motion::SETTINGS_PAGE_MS, !tr.is_push);
+                    f.without_input(true, |f| {
+                        if outgoing.alpha > 0.001 {
+                            f.push_layer(bounds, outgoing.alpha);
+                            let _ = self.render_page(f, &tr.from_page, tr.from_scroll, bounds,
+                                id_base + 5000, sys, &p, None, ctx, now);
+                            f.pop_layer();
+                        }
+                        f.push_transform([0.; 2], [0., incoming.y], [1.; 2], 0.);
+                        f.push_layer(bounds, incoming.alpha);
+                        action = self.render_page(f, &cur_page, self.current_scroll_value(&cur_page),
+                            bounds, id_base, sys, &p, None, ctx, now);
+                        f.pop_layer();
+                        f.pop_transform();
+                    });
+                } else if tr.is_search {
                     let home_collapse = (self.scroll / 80.0).clamp(0.0, 1.0);
                     let home_pill_y = (152.0 - 44.0 * home_collapse) - 60.0;
                     let search_pill_y = 10.0;
@@ -1247,8 +1273,8 @@ impl SettingsApp {
         now: f64,
         scroll_override: Option<f32>,
     ) -> SettingsAction {
-        let title_travel = 88.0;
-        let row_h = 74.0;
+        let title_travel = if p.metro { 66.0 } else { 88.0 };
+        let row_h = if p.metro { 66.0 } else { 74.0 };
         let top_list_y = title_travel + 72.0;
 
         let net_sub = if sys.airplane_mode {
@@ -1386,53 +1412,63 @@ impl SettingsApp {
                     let r = f.target(id_base + 20 + i as u64, row, title, true, Role::ListItem);
                     f.state_layer(r, 0.0, p.on_surface);
 
-                    // High-res 96x96 Material Symbols icon inside authentic Android 13 circular badge
-                    let badge = Rect {
-                        x: row.x + 18.0,
-                        y: row.y + (row_h - 40.0) * 0.5,
-                        width: 40.0,
-                        height: 40.0,
-                    };
-                    let badge_bg = if p.dark {
-                        Color(tint.0, tint.1, tint.2, 54)
+                    if p.metro {
+                        use bhoo::systems::metro::rect;
+                        let x = row.x + 16.;
+                        let width = row.width - 32.;
+                        f.styled_text(rect(x, ry + 2., width, 34.), &title.to_lowercase(),
+                            p.on_surface, text_style(25., 300, 0));
+                        f.styled_text(rect(x, ry + 36., width, 21.), sub,
+                            p.on_surface_variant, text_style(14., 400, 0));
                     } else {
-                        Color(tint.0, tint.1, tint.2, 30)
-                    };
-                    let icon_fg = if p.dark {
-                        Color(
-                            tint.0.saturating_add(72),
-                            tint.1.saturating_add(72),
-                            tint.2.saturating_add(72),
-                            255,
-                        )
-                    } else {
-                        *tint
-                    };
-                    f.paint_rect(badge, 20.0, badge_bg);
-                    f.paint_system_icon(badge.inset(9.0), *icon, icon_fg);
+                        // High-res 96x96 Material Symbols icon inside authentic Android 13 circular badge
+                        let badge = Rect {
+                            x: row.x + 18.0,
+                            y: row.y + (row_h - 40.0) * 0.5,
+                            width: 40.0,
+                            height: 40.0,
+                        };
+                        let badge_bg = if p.dark {
+                            Color(tint.0, tint.1, tint.2, 54)
+                        } else {
+                            Color(tint.0, tint.1, tint.2, 30)
+                        };
+                        let icon_fg = if p.dark {
+                            Color(
+                                tint.0.saturating_add(72),
+                                tint.1.saturating_add(72),
+                                tint.2.saturating_add(72),
+                                255,
+                            )
+                        } else {
+                            *tint
+                        };
+                        f.paint_rect(badge, 20.0, badge_bg);
+                        f.paint_system_icon(badge.inset(9.0), *icon, icon_fg);
 
-                    f.styled_text(
-                        Rect {
-                            x: row.x + 72.0,
-                            y: row.y + 15.0,
-                            width: row.width - 88.0,
-                            height: 22.0,
-                        },
-                        title,
-                        p.on_surface,
-                        text_style(16.5, 500, 0),
-                    );
-                    f.styled_text(
-                        Rect {
-                            x: row.x + 72.0,
-                            y: row.y + 40.0,
-                            width: row.width - 88.0,
-                            height: 18.0,
-                        },
-                        sub,
-                        p.on_surface_variant,
-                        text_style(13.0, 400, 0),
-                    );
+                        f.styled_text(
+                            Rect {
+                                x: row.x + 72.0,
+                                y: row.y + 15.0,
+                                width: row.width - 88.0,
+                                height: 22.0,
+                            },
+                            title,
+                            p.on_surface,
+                            text_style(16.5, 500, 0),
+                        );
+                        f.styled_text(
+                            Rect {
+                                x: row.x + 72.0,
+                                y: row.y + 40.0,
+                                width: row.width - 88.0,
+                                height: 18.0,
+                            },
+                            sub,
+                            p.on_surface_variant,
+                            text_style(13.0, 400, 0),
+                        );
+                    }
                     if r.clicked {
                         if let Some(pg) = page {
                             next_page = Some(pg.clone());
@@ -1459,14 +1495,14 @@ impl SettingsApp {
             f.within(bounds, |f| {
                 f.styled_text(
                     Rect {
-                        x: bounds.x + 22.0,
-                        y: bounds.y + 36.0 - scroll_y,
+                        x: bounds.x + if p.metro { 16. } else { 22. },
+                        y: bounds.y + (if p.metro { 13. } else { 36. }) - scroll_y,
                         width: bounds.width - 44.0,
                         height: 46.0,
                     },
-                    "Settings",
+                    if p.metro { "settings" } else { "Settings" },
                     p.on_surface.opacity(title_alpha),
-                    text_style(34.0, 400, 0),
+                    if p.metro { text_style(42., 300, 0) } else { text_style(34., 400, 0) },
                 );
             });
         }
@@ -1478,8 +1514,9 @@ impl SettingsApp {
             height: 52.0,
         };
         let r_search = f.target(id_base + 1, search_r, "Search settings", true, Role::Button);
-        f.paint_rect(search_r, 26.0, p.card_pure);
-        f.state_layer(r_search, 26.0, p.on_surface);
+        let radius = if p.metro { 0. } else { 26. };
+        f.paint_rect(search_r, radius, p.card_pure);
+        f.state_layer(r_search, radius, p.on_surface);
         f.paint_system_icon(
             Rect {
                 x: search_r.x + 16.0,
@@ -1528,8 +1565,12 @@ impl SettingsApp {
             width: bounds.width - 28.0,
             height: 52.0,
         };
-        f.shadow(pill, 26.0, [0.0, 2.0], 8.0, 0.0, Color(0, 0, 0, 18));
-        f.paint_rect(pill, 26.0, p.card_pure);
+        if p.metro {
+            f.paint_rect(pill, 0., p.card_pure);
+        } else {
+            f.shadow(pill, 26.0, [0.0, 2.0], 8.0, 0.0, Color(0, 0, 0, 18));
+            f.paint_rect(pill, 26.0, p.card_pure);
+        }
 
         let back_r = Rect {
             x: pill.x + 4.0,
@@ -1797,7 +1838,7 @@ impl SettingsApp {
             SettingsPage::About => "About phone",
         };
 
-        let expanded_h = 136.0_f32;
+        let expanded_h = if p.metro { 112.0 } else { 136.0 };
         let collapsed_h = 56.0_f32;
         let collapse_range = expanded_h - collapsed_h;
         let content_h = match page {
@@ -3046,6 +3087,12 @@ impl SettingsApp {
                         paint_pref_switch(f, id_base + 325, Rect { x, y, width: w, height: 60.0 }, "Do Not Disturb", Some(if sys.dnd_enabled { "On" } else { "Off" }), &mut sys.dnd_enabled, p);
                     }
                     SettingsPage::Display => {
+                        paint_pref_switch(
+                            f, id_base + 337, Rect { x, y, width: w, height: 64.0 },
+                            "Windows Phone style", Some("Metro home and notification center"),
+                            &mut sys.metro_launcher, p,
+                        );
+                        y += 66.0;
                         f.paint_system_icon(Rect { x: x + 6.0, y: y + 1.0, width: 20.0, height: 20.0 }, SystemIcon::Sun, p.primary);
                         f.styled_text(Rect { x: x + 34.0, y, width: w - 88.0, height: 22.0 }, "Brightness level", p.on_surface, text_style(15.0, 500, 0));
                         f.styled_text(Rect { x: x + w - 50.0, y, width: 44.0, height: 22.0 }, &format!("{}%", (sys.brightness * 100.0).round() as u32), p.on_surface_variant, text_style(13.0, 400, 2));
@@ -3070,7 +3117,7 @@ impl SettingsApp {
                         paint_pref_switch(f, id_base + 336, Rect { x, y, width: w, height: 60.0 }, "Always show time and info (AOD)", None, &mut sys.aod, p);
                         y += 66.0;
                         let emoji_sub = emoji_font::active_emoji_label(sys.emoji_font.as_deref());
-                        if paint_pref_row(f, id_base + 337, Rect { x, y, width: w, height: 60.0 }, "Emoji font", &emoji_sub, p) {
+                        if paint_pref_row(f, id_base + 338, Rect { x, y, width: w, height: 60.0 }, "Emoji font", &emoji_sub, p) {
                             self.emoji_fonts_loaded = false;
                             self.emoji_font_error = None;
                             push_page = Some(SettingsPage::EmojiFont);
@@ -4296,7 +4343,7 @@ impl SettingsApp {
             height: bar_h,
         };
         let elev_t = smoothstep(0.55, 1.0, collapse);
-        f.paint_rect(appbar, 0.0, p.settings_bg.mix(p.surface_container, elev_t));
+        f.paint_rect(appbar, 0., if p.metro { p.settings_bg } else { p.settings_bg.mix(p.surface_container, elev_t) });
         let back_r = Rect {
             x: bounds.x + 8.0,
             y: bounds.y + 6.0,
@@ -4310,7 +4357,26 @@ impl SettingsApp {
         let title_x = lerp(bounds.x + 24.0, bounds.x + 60.0, collapse);
         let title_y = lerp(bounds.y + 76.0, bounds.y + 15.0, collapse);
         let avail_w = (bounds.width - (title_x - bounds.x) - 16.0).max(80.0);
-        if collapse <= 0.005 {
+        if p.metro {
+            use bhoo::systems::metro::rect;
+            let x = bounds.x + 16.;
+            let w = bounds.width - 32.;
+            let heading = title.to_lowercase();
+            f.styled_text(rect(x + 40., bounds.y + 6., w - 40., 44.),
+                "SETTINGS", p.primary, text_style(15., 600, 0));
+            let size = (w / (heading.chars().count() as f32 * 0.51)).clamp(20., 38.);
+            let compact = smoothstep(0.35, 0.9, collapse);
+            if compact < 1. {
+                f.within(appbar, |f| {
+                    f.styled_text(rect(x, bounds.y + 48., w, 52.),
+                        &heading, p.on_surface.opacity(1. - compact), text_style(size, 300, 0));
+                });
+            }
+            if compact > 0. {
+                f.styled_text(rect(x + 135., bounds.y + 6., (w - 135.).max(0.), 44.),
+                    &heading, p.on_surface.opacity(compact), text_style(18., 400, 0));
+            }
+        } else if collapse <= 0.005 {
             f.styled_text(
                 Rect {
                     x: title_x,
@@ -4835,6 +4901,7 @@ fn settings_fingerprint(s: &SystemState) -> u64 {
     mix(s.show_battery_pct as u64);
     mix(s.nav_mode as u64);
     mix(s.recents_animation as u64);
+    mix(s.metro_launcher as u64);
     mix(s.clock_pos as u64);
     mix(s.double_tap_sleep as u64);
     mix(s.torch_power_longpress as u64);

@@ -51,6 +51,28 @@ pub fn paint_switch(
 }
 
 fn paint_switch_indicator(f: &mut Frame<'_>, id: u64, pill: Rect, on: bool, enabled: bool, p: &Palette) {
+    if p.metro {
+        use bhoo::systems::metro::{self, rect};
+        let spec = bhoo::timing::TweenSpec::new(0.16, metro::motion::IN);
+        let value = f32::from(on);
+        let t = if f.reduced_motion() { value } else {
+            f.animate_tween(id, 222, value, value, spec, spec)
+        };
+        let mut ui = metro::Phone::<()>::new(p.primary);
+        let slot = rect(pill.x - 7., pill.y, 64., pill.height);
+        if p.dark {
+            metro::wp8::square_switch(&mut ui, slot, "", on, t, ());
+        } else {
+            let y = slot.y + (slot.height - 27.) * 0.5;
+            ui.stroke(rect(slot.x, y, 64., 27.), p.on_surface, 2.);
+            ui.fill(rect(slot.x + 4., y + 4., 56., 19.), p.settings_bg.mix(p.primary, t));
+            ui.fill(rect(slot.x - 1. + 52. * t, y - 2., 14., 31.), p.on_surface);
+        }
+        if !enabled { f.push_layer(slot.inset(-4.), 0.4); }
+        f.replay_paint(&ui.commands);
+        if !enabled { f.pop_layer(); }
+        return;
+    }
     let off_track = if p.dark {
         Color(0x49, 0x4C, 0x56, 255)
     } else {
@@ -85,7 +107,7 @@ pub fn paint_pref_switch(
         if response.clicked {
             *on = !*on;
         }
-        let text_w = (bounds.width - 72.0).max(40.0);
+        let text_w = (bounds.width - if p.metro { 84. } else { 72. }).max(40.);
         if let Some(sub) = subtitle {
             f.styled_text(
                 Rect {
@@ -152,6 +174,17 @@ pub fn paint_h_slider(
             *value = nv;
             changed = true;
         }
+    }
+    if p.metro {
+        use bhoo::systems::metro::rect;
+        let y = bounds.y + bounds.height * 0.5;
+        let x = bounds.x + 10.;
+        let w = (bounds.width - 20.).max(1.);
+        let active = w * value.clamp(0., 1.);
+        f.paint_rect(rect(x, y - 3., w, 6.), 0., p.surface_container);
+        f.paint_rect(rect(x, y - 3., active, 6.), 0., p.primary);
+        f.paint_rect(rect(x + active - 5., y - 14., 10., 28.), 0., p.on_surface);
+        return changed;
     }
     let track_y = bounds.y + bounds.height * 0.5 - 3.0;
     let track_w = (bounds.width - 20.0).max(10.0);
