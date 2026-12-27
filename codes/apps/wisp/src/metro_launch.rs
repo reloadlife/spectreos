@@ -68,21 +68,11 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 Phase::Plane(plane) => project(f, plane, app_rect, |f| {
                     self.paint_launch_content(f, target, phone, app_rect, text);
                 }),
-                Phase::Bands(elapsed)
-                    if self.settings_app.current_page() == settings::SettingsPage::Home =>
-                {
+                Phase::Bands(elapsed) => {
                     self.settings_app.set_phone_entrance(Some(elapsed));
                     self.paint_launch_content(f, target, phone, app_rect, text);
                     self.settings_app.set_phone_entrance(None);
                 }
-                Phase::Bands(elapsed) => project(
-                    f,
-                    LaunchPlane::tile(app_rect, wp8::turn81(elapsed)),
-                    app_rect,
-                    |f| {
-                        self.paint_launch_content(f, target, phone, app_rect, text);
-                    },
-                ),
                 _ => self.paint_launch_content(f, target, phone, app_rect, text),
             }
         });

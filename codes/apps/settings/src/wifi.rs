@@ -13,7 +13,7 @@ fn profile_wifi() -> bool {
     *ENABLED.get_or_init(|| std::env::var("SPECTRE_SETTINGS_PROFILE_WIFI").as_deref() == Ok("1"))
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Panel {
     #[default]
     Details,
@@ -26,6 +26,8 @@ enum Panel {
 pub(super) struct WifiPanel {
     selected: Option<String>,
     panel: Panel,
+    displayed: Panel,
+    entered: Option<f64>,
     entry: String,
     keyboard: SoftKeyboardState,
     error: Option<&'static str>,
@@ -351,6 +353,43 @@ impl WifiPanel {
     }
 
     pub fn show(
+        &mut self,
+        f: &mut Frame<'_>,
+        r: Rect,
+        id: u64,
+        sys: &mut SystemState,
+        ssid: &str,
+        p: &Palette,
+        now: f64,
+        leave: &mut bool,
+    ) -> SettingsAction {
+        // Changes inside Wi-Fi details do not push a SettingsPage. Only
+        // remember the panel kind, never an old password or QR frame.
+        if self.displayed != self.panel {
+            self.displayed = self.panel;
+            self.entered = Some(now);
+        }
+        let elapsed = self.entered.and_then(|start| {
+            let scale = sys.anim_scale();
+            if !p.metro || f.reduced_motion() || scale <= 0.01 {
+                return None;
+            }
+            let ms = ((now - start) * 1000.) as f32 / scale;
+            (ms < bhoo::systems::metro::wp8::ENTRY81).then_some(ms)
+        });
+        if elapsed.is_none() {
+            self.entered = None;
+        }
+        let action = phone_motion::turn(f, r, elapsed, |f| {
+            self.render(f, r, id, sys, ssid, p, now, leave)
+        });
+        if elapsed.is_some() || self.displayed != self.panel {
+            f.continuous(r);
+        }
+        action
+    }
+
+    fn render(
         &mut self,
         f: &mut Frame<'_>,
         r: Rect,

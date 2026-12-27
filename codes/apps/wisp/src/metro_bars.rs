@@ -33,11 +33,55 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
 
     pub(super) fn metro_navigation(&mut self, f: &mut Frame<'_>, bar: Rect, now: f64) {
         let mut ui = Phone::new(metro::BLUE);
-        ui.navigation_bar_theme(
+        let light = !self.sys.dark_theme;
+        let ink = if light {
+            metro::BLACK
+        } else {
+            Color(197, 200, 198, 255)
+        };
+        ui.fill(
             bar,
-            [Key::Back, Key::Start, Key::Search],
-            !self.sys.dark_theme,
+            if light {
+                Color(198, 203, 199, 255)
+            } else {
+                metro::BLACK
+            },
         );
+
+        // Keep libbhoo's WP8 back/search placement and full-width hit regions.
+        let y = bar.y + bar.height * 0.5;
+        let back = bar.x + bar.width * 0.2;
+        ui.line([back - 9., y], [back + 10., y], 1.2, ink);
+        for sign in [-1., 1.] {
+            ui.line([back - 9., y], [back - 0.4, y + sign * 8.6], 1.2, ink);
+        }
+        ui.image(
+            metro::center(bar, 24.),
+            settings::spectre_ghost(light).clone(),
+        );
+        let search = bar.x + bar.width * 374. / 450.;
+        ui.commands.push(bhoo::DrawCommand::Outline {
+            bounds: metro::rect(search - 6.3, y - 9.5, 12.6, 12.6),
+            radius: 6.3,
+            width: 1.2,
+            color: ink,
+        });
+        ui.line([search - 4.4, y + 1.2], [search - 12.8, y + 9.6], 1.45, ink);
+        let width = bar.width / 3.;
+        for (i, (name, action)) in [
+            ("Back", Key::Back),
+            ("Start", Key::Start),
+            ("Search", Key::Search),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            ui.target(
+                metro::rect(bar.x + i as f32 * width, bar.y, width, bar.height),
+                name,
+                action,
+            );
+        }
         f.replay_paint(&ui.commands);
         for (i, key) in ui.targets.iter().enumerate() {
             let response = f.target(

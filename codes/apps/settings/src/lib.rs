@@ -10,6 +10,7 @@ pub mod emoji_font;
 pub mod keypad;
 pub mod state;
 mod shell_style;
+mod phone_motion;
 pub use shell_style::{ShellStyle, ShellProfile, StartBackground};
 use shell_style::{BACKGROUNDS, background_index};
 pub mod widgets;
@@ -34,17 +35,22 @@ use std::sync::OnceLock;
 pub const OS_VERSION_LABEL: &str = env!("SPECTREOS_VERSION_LABEL");
 const ABOUT_BRAND_HEIGHT: f32 = 84.0;
 
-fn paint_about_brand(f: &mut Frame<'_>, bounds: Rect, p: &Palette) {
-    static GHOST: OnceLock<Image> = OnceLock::new();
-    let ghost = GHOST.get_or_init(|| {
+/// Shared monochrome SpectreOS mark for system surfaces.
+pub fn spectre_ghost(dark_ink: bool) -> &'static Image {
+    static LIGHT: OnceLock<Image> = OnceLock::new();
+    static DARK: OnceLock<Image> = OnceLock::new();
+    let (cache, ink) = if dark_ink { (&DARK, 0) } else { (&LIGHT, 255) };
+    cache.get_or_init(|| {
         let alpha = include_bytes!("../assets/ghost-alpha.bin");
-        let pixels = alpha.iter().flat_map(|&a| [255, 255, 255, a]).collect();
+        let pixels = alpha.iter().flat_map(|&a| [ink, ink, ink, a]).collect();
         Image::rgba(96, 96, pixels).expect("bundled SpectreOS ghost dimensions")
-    });
+    })
+}
 
+fn paint_about_brand(f: &mut Frame<'_>, bounds: Rect, p: &Palette) {
     let badge = Rect { x: bounds.x + 18.0, y: bounds.y + 12.0, width: 56.0, height: 56.0 };
     f.paint_rect(badge, 18.0, Color(103, 80, 164, 255));
-    f.paint_image(badge.inset(9.0), ghost, ImageFit::Contain, 0.0);
+    f.paint_image(badge.inset(9.0), spectre_ghost(false), ImageFit::Contain, 0.0);
     f.styled_text(
         Rect { x: bounds.x + 88.0, y: bounds.y + 12.0, width: bounds.width - 104.0, height: 56.0 },
         OS_VERSION_LABEL,
@@ -513,6 +519,7 @@ pub struct SettingsListPerf {
 
 pub struct SettingsApp {
     phone_entrance: Option<f32>,
+    phone_dialog_scale: Option<f64>,
     time_zones: time_zone::TimeZones,
     zone_page_active: bool,
     system_monitor: system_monitor::Monitor,
@@ -565,6 +572,7 @@ impl Default for SettingsApp {
     fn default() -> Self {
         Self {
             phone_entrance: None,
+            phone_dialog_scale: None,
             time_zones: Default::default(),
             zone_page_active: false,
             system_monitor: Default::default(),
@@ -785,8 +793,12 @@ impl SettingsApp {
             if self.dialog == SettingsDialog::DeviceName && self.device_name_result.is_some() {
                 return true;
             }
-            self.dialog = SettingsDialog::None;
-            self.dialog_dismiss = None;
+            if let Some(scale) = self.phone_dialog_scale {
+                self.dialog_dismiss.get_or_insert_with(|| SelectionDismiss::fade_out(now, scale));
+            } else {
+                self.dialog = SettingsDialog::None;
+                self.dialog_dismiss = None;
+            }
             return true;
         }
         if let Some(prev) = self.stack.pop() {
@@ -885,6 +897,7 @@ impl SettingsApp {
         let now = f.time();
         let scale = sys.anim_scale();
         let reduced = f.reduced_motion() || scale <= 0.01;
+        self.phone_dialog_scale = (p.metro && !reduced).then_some(f64::from(scale));
         f.paint_rect(bounds, 0.0, p.settings_bg);
 
         self.wifi_panel.poll(sys,ctx.foreground,now);
@@ -944,21 +957,35 @@ impl SettingsApp {
             if let Some((tr, raw)) = active_trans {
                 let e = emphasized_decelerate(raw);
                 if p.metro {
-                    use bhoo::systems::metro::motion;
-                    let (outgoing, incoming) = motion::settings_page(raw * motion::SETTINGS_PAGE_MS, !tr.is_push);
+                    use bhoo::systems::metro::{motion, wp8};
+                    // LaunchPlane already composites each surface. A second page-wide
+                    // opacity layer can hide the child projections on GLES.
+                    let age = raw * motion::SETTINGS_PAGE_MS;
+                    let (outgoing, _) = motion::settings_page(age, !tr.is_push);
                     f.without_input(true, |f| {
                         if outgoing.alpha > 0.001 {
-                            f.push_layer(bounds, outgoing.alpha);
-                            let _ = self.render_page(f, &tr.from_page, tr.from_scroll, bounds,
-                                id_base + 5000, sys, &p, None, ctx, now);
-                            f.pop_layer();
+                            phone_motion::turn(f, bounds, Some(wp8::ENTRY81 * outgoing.alpha), |f| {
+                                let _ = self.render_page(f, &tr.from_page, tr.from_scroll, bounds,
+                                    id_base + 5000, sys, &p, None, ctx, now);
+                            });
+                            return;
                         }
+                        // The first of the four sampled intervals belongs to the old
+                        // page. Start the new heading only after that face has folded.
+                        let progress = ((raw * 4. - 1.) / 3.).clamp(0., 1.);
+                        let entry = progress * motion::SETTINGS_PAGE_MS;
+                        let (_, incoming) = motion::settings_page(entry, !tr.is_push);
+                        let previous = self.phone_entrance;
+                        self.phone_entrance = Some(if cur_page == SettingsPage::Home {
+                            progress * phone_motion::LIST_MS
+                        } else {
+                            entry
+                        });
                         f.push_transform([0.; 2], [0., incoming.y], [1.; 2], 0.);
-                        f.push_layer(bounds, incoming.alpha);
                         action = self.render_page(f, &cur_page, self.current_scroll_value(&cur_page),
                             bounds, id_base, sys, &p, None, ctx, now);
-                        f.pop_layer();
                         f.pop_transform();
+                        self.phone_entrance = previous;
                     });
                 } else if tr.is_search {
                     let home_collapse = (self.scroll / 80.0).clamp(0.0, 1.0);
@@ -1182,20 +1209,38 @@ impl SettingsApp {
             }
 
             if dialog_open {
-                if dialog_opacity < 1.0 {
+                if !p.metro && dialog_opacity < 1.0 {
                     f.push_layer(bounds, dialog_opacity);
                 }
-                f.with_enabled(self.dialog_dismiss.is_none(), |f| {
-                    let d_act = self.render_dialog(f, bounds, id_base + 900, sys, &p, now);
-                    if !matches!(d_act, SettingsAction::None) {
-                        action = d_act;
-                    }
+                let dialog = self.dialog;
+                let elapsed = self.phone_dialog_scale.map(|scale| {
+                    let opening = ((now - self.dialog_start) * 1000. / scale) as f32;
+                    opening.min(bhoo::systems::metro::wp8::ENTRY81 * dialog_opacity)
                 });
-                if dialog_opacity < 1.0 {
+                phone_motion::turn(f, bounds, elapsed, |f| {
+                    f.with_enabled(self.dialog_dismiss.is_none(), |f| {
+                        let d_act = self.render_dialog(f, bounds, id_base + 900, sys, &p, now);
+                        if !matches!(d_act, SettingsAction::None) {
+                            action = d_act;
+                        }
+                    });
+                });
+                if !p.metro && dialog_opacity < 1.0 {
                     f.pop_layer();
+                }
+                if self.dialog == SettingsDialog::None && let Some(scale) = self.phone_dialog_scale {
+                    self.dialog = dialog;
+                    self.dialog_dismiss = Some(SelectionDismiss::fade_out(now, scale));
+                    f.continuous(bounds);
                 }
             }
         });
+
+        // A tap can begin navigation during rendering, after the transition
+        // was sampled. Request the first animation frame even on an idle phone.
+        if p.metro && (self.page != cur_page || dialog_open != (self.dialog != SettingsDialog::None)) {
+            f.continuous(bounds);
+        }
 
         self.fp.poll();
         if self.fp.state.busy {
@@ -1255,7 +1300,9 @@ impl SettingsApp {
                 now,
                 if is_primary { None } else { Some(scroll_override) },
             ),
-            SettingsPage::Search => self.render_search_page(f, bounds, id_base, p, now),
+            SettingsPage::Search => phone_motion::turn(f, bounds, self.phone_entrance, |f| {
+                self.render_search_page(f, bounds, id_base, p, now)
+            }),
             _ => self.render_subpage(
                 f,
                 page,
@@ -1929,7 +1976,7 @@ impl SettingsApp {
             (1.0, 0.0)
         };
 
-        f.within(body, |f| {
+        phone_motion::controls(f, body, self.phone_entrance, |f| {
             f.with_edge_stretch(body, false, bot_s, bot_sign, |f| {
                 let mut y = bounds.y + expanded_h - scroll_y;
                 let x = bounds.x + 16.0;
@@ -4413,80 +4460,83 @@ impl SettingsApp {
             width: bounds.width,
             height: bar_h,
         };
-        let elev_t = smoothstep(0.55, 1.0, collapse);
-        f.paint_rect(appbar, 0., if p.metro { p.settings_bg } else { p.settings_bg.mix(p.surface_container, elev_t) });
-        let back_r = Rect {
-            x: bounds.x + 8.0,
-            y: bounds.y + 6.0,
-            width: 44.0,
-            height: 44.0,
-        };
-        let rb = f.target(id_base + 100, back_r, "Navigate up", true, Role::Button);
-        f.state_layer(rb, 22.0, p.on_surface);
-        f.paint_system_icon(back_r.inset(11.0), SystemIcon::Back, p.on_surface);
+        let rb = phone_motion::turn(f, appbar, self.phone_entrance, |f| {
+            let elev_t = smoothstep(0.55, 1.0, collapse);
+            f.paint_rect(appbar, 0., if p.metro { p.settings_bg } else { p.settings_bg.mix(p.surface_container, elev_t) });
+            let back_r = Rect {
+                x: bounds.x + 8.0,
+                y: bounds.y + 6.0,
+                width: 44.0,
+                height: 44.0,
+            };
+            let rb = f.target(id_base + 100, back_r, "Navigate up", true, Role::Button);
+            f.state_layer(rb, 22.0, p.on_surface);
+            f.paint_system_icon(back_r.inset(11.0), SystemIcon::Back, p.on_surface);
 
-        let title_x = lerp(bounds.x + 24.0, bounds.x + 60.0, collapse);
-        let title_y = lerp(bounds.y + 76.0, bounds.y + 15.0, collapse);
-        let avail_w = (bounds.width - (title_x - bounds.x) - 16.0).max(80.0);
-        if p.metro {
-            use bhoo::systems::metro::rect;
-            let x = bounds.x + 16.;
-            let w = bounds.width - 32.;
-            let heading = title.to_lowercase();
-            f.styled_text(rect(x + 40., bounds.y + 6., w - 40., 44.),
-                "SETTINGS", p.primary, text_style(15., 600, 0));
-            let size = (w / (heading.chars().count() as f32 * 0.51)).clamp(20., 38.);
-            let compact = smoothstep(0.35, 0.9, collapse);
-            if compact < 1. {
-                f.within(appbar, |f| {
-                    f.styled_text(rect(x, bounds.y + 48., w, 52.),
-                        &heading, p.on_surface.opacity(1. - compact), text_style(size, 300, 0));
-                });
+            let title_x = lerp(bounds.x + 24.0, bounds.x + 60.0, collapse);
+            let title_y = lerp(bounds.y + 76.0, bounds.y + 15.0, collapse);
+            let avail_w = (bounds.width - (title_x - bounds.x) - 16.0).max(80.0);
+            if p.metro {
+                use bhoo::systems::metro::rect;
+                let x = bounds.x + 16.;
+                let w = bounds.width - 32.;
+                let heading = title.to_lowercase();
+                f.styled_text(rect(x + 40., bounds.y + 6., w - 40., 44.),
+                    "SETTINGS", p.primary, text_style(15., 600, 0));
+                let size = (w / (heading.chars().count() as f32 * 0.51)).clamp(20., 38.);
+                let compact = smoothstep(0.35, 0.9, collapse);
+                if compact < 1. {
+                    f.within(appbar, |f| {
+                        f.styled_text(rect(x, bounds.y + 48., w, 52.),
+                            &heading, p.on_surface.opacity(1. - compact), text_style(size, 300, 0));
+                    });
+                }
+                if compact > 0. {
+                    f.styled_text(rect(x + 135., bounds.y + 6., (w - 135.).max(0.), 44.),
+                        &heading, p.on_surface.opacity(compact), text_style(18., 400, 0));
+                }
+            } else if collapse <= 0.005 {
+                f.styled_text(
+                    Rect {
+                        x: title_x,
+                        y: title_y,
+                        width: avail_w,
+                        height: 40.0,
+                    },
+                    title,
+                    p.on_surface,
+                    text_style(32.0, 400, 0),
+                );
+            } else if collapse >= 0.995 {
+                f.styled_text(
+                    Rect {
+                        x: title_x,
+                        y: bounds.y + 13.0,
+                        width: avail_w,
+                        height: 28.0,
+                    },
+                    title,
+                    p.on_surface,
+                    text_style(20.0, 500, 0),
+                );
+            } else {
+                let title_scale = lerp(1.0, 20.0 / 32.0, collapse);
+                f.push_transform([title_x, title_y], [0.0, 0.0], [title_scale, title_scale], 0.0);
+                f.styled_text(
+                    Rect {
+                        x: title_x,
+                        y: title_y,
+                        width: avail_w / title_scale,
+                        height: 40.0,
+                    },
+                    title,
+                    p.on_surface,
+                    text_style(32.0, 400, 0),
+                );
+                f.pop_transform();
             }
-            if compact > 0. {
-                f.styled_text(rect(x + 135., bounds.y + 6., (w - 135.).max(0.), 44.),
-                    &heading, p.on_surface.opacity(compact), text_style(18., 400, 0));
-            }
-        } else if collapse <= 0.005 {
-            f.styled_text(
-                Rect {
-                    x: title_x,
-                    y: title_y,
-                    width: avail_w,
-                    height: 40.0,
-                },
-                title,
-                p.on_surface,
-                text_style(32.0, 400, 0),
-            );
-        } else if collapse >= 0.995 {
-            f.styled_text(
-                Rect {
-                    x: title_x,
-                    y: bounds.y + 13.0,
-                    width: avail_w,
-                    height: 28.0,
-                },
-                title,
-                p.on_surface,
-                text_style(20.0, 500, 0),
-            );
-        } else {
-            let title_scale = lerp(1.0, 20.0 / 32.0, collapse);
-            f.push_transform([title_x, title_y], [0.0, 0.0], [title_scale, title_scale], 0.0);
-            f.styled_text(
-                Rect {
-                    x: title_x,
-                    y: title_y,
-                    width: avail_w / title_scale,
-                    height: 40.0,
-                },
-                title,
-                p.on_surface,
-                text_style(32.0, 400, 0),
-            );
-            f.pop_transform();
-        }
+            rb
+        });
         if rb.clicked {
             self.go_back(now);
             return SettingsAction::None;
@@ -4772,7 +4822,7 @@ impl SettingsApp {
             width: card_w,
             height: card_h,
         };
-        let sc = lerp(0.90, 1.0, e);
+        let sc = if p.metro { 1. } else { lerp(0.90, 1.0, e) };
         if sc < 0.999 {
             f.push_transform(
                 [card.x + card.width * 0.5, card.y + card.height * 0.5],

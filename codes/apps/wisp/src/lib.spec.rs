@@ -3271,7 +3271,8 @@ fn metro_home_opens_notifications_drawer_and_settings_from_touch() {
     };
 
     step(&mut ui, &mut demo, 0.0, None, false, false, touch);
-    tap(&mut ui, &mut demo, 0.1, [90.0, 100.0]);
+    assert!(!ui.semantics().iter().any(|node| node.label.as_ref() == "Notifications"));
+    tap(&mut ui, &mut demo, 0.1, [90.0, 12.0]);
     assert_eq!(demo.shade_stage, 1);
     demo.shade_stage = 0;
     demo.shade_anim.snap(0.0);
@@ -3406,6 +3407,27 @@ fn metro_list_launch_settings_navigation_and_return() {
 }
 
 #[test]
+fn metro_start_shows_tiles_and_spectre_mark_without_launcher_headings() {
+    let mut ui = Ui::default();
+    let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+    shell.sys.shell_style = settings::ShellStyle::WindowsPhone;
+    let bounds = Rect { x: 0., y: 0., width: 411., height: 846. };
+    for dark in [true, false] {
+        shell.sys.dark_theme = dark;
+        let input = Input::default();
+        let commands = ui.frame(input, bounds, 0., |f| {
+            shell.show(f, bounds.width, bounds.height, input, &mut String::new());
+        });
+        assert!(!commands.iter().any(|cmd| matches!(cmd, bhoo::DrawCommand::Text { text, .. }
+            if matches!(text.as_ref(), "Start" | "All apps" | "Notifications"))));
+        assert!(commands.iter().any(|cmd| matches!(cmd, bhoo::DrawCommand::Image { image, bounds, .. }
+            if image.id() == settings::spectre_ghost(!dark).id() && bounds.y >= 799.)));
+        let layout = shell.start_layout(bounds, 31., 47.);
+        assert_eq!(layout.apps[0].1.y, 39.);
+    }
+}
+
+#[test]
 fn phone_navigation_returns_searches_and_preserves_android_mode() {
     let mut ui = Ui::default();
     let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
@@ -3521,4 +3543,74 @@ fn start_can_scroll_to_the_last_tile_in_every_background_mode() {
         let list = ui.semantics().iter().find(|node| node.label.as_ref() == "All apps").unwrap().bounds;
         assert!(list.y > 690. && list.y + list.height < 810.);
     }
+}
+
+#[test]
+fn metro_settings_turns_nested_pages_both_ways_and_honors_motion_scale() {
+    use settings::SettingsPage as Page;
+    let mut ui = Ui::default();
+    let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+    shell.sys.shell_style = settings::ShellStyle::WindowsPhone;
+    shell.set_capture_preset("settings");
+    let bounds = Rect { x: 0., y: 0., width: 411., height: 846. };
+    let mut projections = |shell: &mut LauncherDemo, time| {
+        let input = Input { time, ..Default::default() };
+        let commands = ui.frame(input, bounds, 0., |f| {
+            shell.show(f, bounds.width, bounds.height, input, &mut String::new());
+        });
+        commands.iter().filter(|cmd| matches!(cmd, bhoo::DrawCommand::PushProjective { .. })).count()
+    };
+    let mut t = 0.;
+    let path = [Page::Network, Page::Internet, Page::WifiPreferences];
+    for page in path {
+        shell.settings_app.navigate(page.clone(), t);
+        assert_eq!(projections(&mut shell, t + 0.03), 1, "depart for {page:?}");
+        assert!(projections(&mut shell, t + 0.14) >= 2, "enter {page:?}");
+        assert_eq!(projections(&mut shell, t + 0.4), 0);
+        t += 0.5;
+    }
+    for page in [Page::Internet, Page::Network, Page::Home] {
+        shell.go_back(t);
+        assert!(projections(&mut shell, t + 0.1) > 0, "{page:?}");
+        assert_eq!(projections(&mut shell, t + 0.4), 0);
+        assert_eq!(shell.settings_app.current_page(), page);
+        t += 0.5;
+    }
+    shell.settings_app.navigate(Page::Search, t);
+    assert!(projections(&mut shell, t + 0.1) > 0);
+    shell.sys.anim_scale_idx = 0;
+    shell.settings_app.navigate(Page::Display, t + 0.5);
+    assert_eq!(projections(&mut shell, t + 0.6), 0);
+    shell.sys.anim_scale_idx = 2;
+    shell.sys.shell_style = settings::ShellStyle::Android;
+    shell.settings_app.navigate(Page::Notifications, t + 1.);
+    assert_eq!(projections(&mut shell, t + 1.1), 0);
+}
+
+#[test]
+fn metro_display_timeout_dialog_turns_on_open_and_back() {
+    let mut ui = Ui::default();
+    let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+    shell.sys.shell_style = settings::ShellStyle::WindowsPhone;
+    shell.set_capture_preset("settings_display");
+    let touch = PointerKind::Touch;
+    step(&mut ui, &mut shell, 0., None, false, false, touch);
+    let row = ui.semantics().iter().find(|n| n.label.as_ref() == "Screen timeout").unwrap().bounds;
+    let pt = Some([row.x + row.width * 0.5, row.y + row.height * 0.5]);
+    step(&mut ui, &mut shell, 0.1, pt, true, false, touch);
+    step(&mut ui, &mut shell, 0.15, pt, false, true, touch);
+    assert!(shell.settings_app.is_dialog_open());
+    let bounds = Rect { x: 0., y: 0., width: 411., height: 846. };
+    for (time, moving) in [(0.23, true), (0.5, false), (0.68, true), (0.9, false)] {
+        if time == 0.68 {
+            shell.go_back(0.6);
+        }
+        let input = Input { time, ..Default::default() };
+        let commands = ui.frame(input, bounds, 0., |f| {
+            shell.show(f, bounds.width, bounds.height, input, &mut String::new());
+        });
+        assert_eq!(commands.iter().any(|cmd| matches!(cmd, bhoo::DrawCommand::PushProjective { .. })), moving);
+    }
+    assert!(!shell.settings_app.is_dialog_open());
+    assert_eq!(shell.settings_app.current_page(), settings::SettingsPage::Display);
 }

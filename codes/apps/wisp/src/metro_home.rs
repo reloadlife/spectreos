@@ -5,7 +5,6 @@ const TILE_ID: u64 = LAUNCHER_ID + 30_000;
 
 pub(super) struct StartLayout {
     pub(super) apps: Vec<(HomeApp, Rect, Span)>,
-    notifications: Rect,
     all_apps: Rect,
     limit: f32,
 }
@@ -81,23 +80,28 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         let calendar = HomeApp::Builtin(AppId::Calendar);
         apps.retain(|app| *app != settings && *app != calendar);
 
-        // A 2×2 block holds four small apps or one square. Give the
-        // remaining apps full faces instead of leaving a partial block.
-        let small = apps.len() / 4 * 4;
-        let blocks = small / 4 + apps.len() - small;
-        let mut spans = vec![Span::Small; small];
-        spans.resize(apps.len(), Span::Square);
-        if blocks % 2 == 1 && apps.len() > small {
-            *spans.last_mut().unwrap() = Span::Wide;
+        // Lead with a real shortcut. Each group of four small tiles takes
+        // the same space as a square. Let Calendar complete the last row.
+        let small = apps.len().saturating_sub(1) / 4 * 4;
+        let mut spans = vec![Span::Square; apps.len()];
+        if small > 0 {
+            spans[1..=small].fill(Span::Small);
         }
-        let slot = small.min(4);
+        let slot = apps.len().min(5);
         apps.insert(slot, settings);
         spans.insert(slot, Span::Square);
+        let blocks = apps.len() - small + small / 4;
         if !self.is_app_hidden(AppId::Calendar) {
             apps.push(calendar);
-            spans.push(Span::Wide);
+            spans.push(if blocks % 2 == 0 {
+                Span::Wide
+            } else {
+                Span::Square
+            });
+        } else if blocks % 2 == 1 {
+            spans[slot] = Span::Wide;
         }
-        let mut cells = grid.pack(std::iter::once(Span::Square).chain(spans.iter().copied()));
+        let mut cells = grid.pack(spans.iter().copied());
         let end = cells.iter().map(|r| r.y + r.height).fold(y, f32::max);
         let limit = (end + 66. - bottom).max(0.);
         let offset = self.start_scroll.clamp(0., limit);
@@ -105,14 +109,13 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             cell.y -= offset;
         }
         StartLayout {
-            notifications: cells[0],
             apps: apps
                 .into_iter()
-                .zip(cells.into_iter().skip(1))
+                .zip(cells)
                 .zip(spans)
                 .map(|((app, rect), span)| (app, rect, span))
                 .collect(),
-            all_apps: metro::rect(x + width - 140., end + 6. - offset, 140., 52.),
+            all_apps: metro::rect(x + width - 52., end + 6. - offset, 52., 52.),
             limit,
         }
     }
@@ -209,117 +212,23 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         f.within(view, |f| {
             f.without_input(!allow_input, |f| {
                 let mut ui = Phone::<()>::new(tile_color);
-                let notifications_rect = layout.notifications;
                 let all_apps_rect = layout.all_apps;
                 let visible = |r: Rect| r.y < view.y + view.height && r.y + r.height > view.y;
-                let notifications = self
-                    .notifications
-                    .iter()
-                    .filter(|item| !item.snoozed && !item.dismissing && !item.ongoing);
-                let count = notifications.clone().count();
-                let latest = notifications
-                    .max_by(|a, b| a.arrived_at.total_cmp(&b.arrived_at))
-                    .map(|item| item.app.as_str());
-                let frame = self.metro_notification_cycle.flip81(
-                    now * 1000.0,
-                    allow_input && animate && visible(notifications_rect),
-                    if latest.is_some() && animate { 2 } else { 1 },
-                    6000.0,
-                );
-                if frame.moving {
-                    f.continuous(notifications_rect);
-                }
-                if let Some(delay) = frame.wake_after {
-                    f.wake_at(now + delay / 1000.0);
-                }
-                ui.flip_tile81(notifications_rect, frame, |ui, face| {
-                    ui.fill(notifications_rect, tile_color);
-                    let label = if face == 0 {
-                        "Notifications"
-                    } else {
-                        latest.unwrap_or("Notifications")
-                    };
-                    let r = notifications_rect;
-                    ui.symbol(
-                        metro::rect(
-                            r.x + r.width * 0.5 - if count > 0 { 44. } else { 28. },
-                            r.y + r.height * 0.5 - 28.,
-                            56.,
-                            56.,
-                        ),
-                        Symbol::Icon(SysIcon::Bell),
-                        metro::WHITE,
-                    );
-                    if count > 0 {
-                        ui.text(
-                            metro::rect(
-                                r.x + r.width * 0.5 + 14.,
-                                r.y + r.height * 0.5 - 26.,
-                                r.width * 0.5 - 18.,
-                                52.,
-                            ),
-                            &if count > 99 {
-                                "99+".into()
-                            } else {
-                                count.to_string()
-                            },
-                            32.,
-                            metro::WHITE,
-                            0,
-                        );
-                    }
-                    ui.text(
-                        metro::rect(r.x + 8., r.y + r.height - 27., r.width - 16., 24.),
-                        label,
-                        14.,
-                        metro::WHITE,
-                        0,
-                    );
+                // WP8 app-list shortcut. The accessible name stays on the
+                // touch target while the surface only displays the arrow.
+                let circle = metro::center(all_apps_rect, 34.);
+                ui.commands.push(bhoo::DrawCommand::Outline {
+                    bounds: circle,
+                    radius: 17.,
+                    width: 2.,
+                    color: ink,
                 });
-                let draw = |f: &mut Frame<'_>| {
-                    if background == Background::Tiles {
-                        f.within(notifications_rect, |f| {
-                            self.wallpapers
-                                .home
-                                .paint(f, picture, self.sys.wallpaper_idx)
-                        });
-                    }
-                    f.replay_paint(&ui.commands);
-                };
-                let angle = turn(notifications_rect, false);
-                if angle > 0. {
-                    super::metro_launch::project(
-                        f,
-                        wp8::LaunchPlane::tile(view, angle),
-                        notifications_rect,
-                        draw,
-                    );
-                } else {
-                    draw(f);
+                let x = circle.x + 17.;
+                let y = circle.y + 17.;
+                ui.line([x - 9., y], [x + 9., y], 2., ink);
+                for sign in [-1., 1.] {
+                    ui.line([x + 9., y], [x + 1., y + sign * 8.], 2., ink);
                 }
-                ui.begin_frame(tile_color);
-                ui.text(
-                    Rect {
-                        width: 100.,
-                        ..all_apps_rect
-                    },
-                    "All apps",
-                    19.,
-                    ink,
-                    2,
-                );
-                ui.symbol(
-                    metro::center(
-                        Rect {
-                            x: all_apps_rect.x + 104.,
-                            width: 36.,
-                            ..all_apps_rect
-                        },
-                        30.,
-                    ),
-                    Symbol::Icon(SysIcon::ChevronRight),
-                    ink,
-                );
                 let angle = turn(all_apps_rect, false);
                 if angle > 0. {
                     super::metro_launch::project(
@@ -330,17 +239,6 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                     );
                 } else {
                     f.replay_paint(&ui.commands);
-                }
-                if f.target(
-                    TILE_ID,
-                    notifications_rect,
-                    "Notifications",
-                    true,
-                    Role::Button,
-                )
-                .clicked
-                {
-                    self.settle_shade(1, now);
                 }
                 if f.target(TILE_ID + 1, all_apps_rect, "All apps", true, Role::Button)
                     .clicked
@@ -387,7 +285,11 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                     if app == HomeApp::Builtin(AppId::Calendar) {
                         ui.text(
                             metro::rect(rect.x + 10., rect.y + 8., rect.width - 20., 42.),
-                            &self.clock.0.format("%A").to_string(),
+                            &self
+                                .clock
+                                .0
+                                .format(if span == Span::Wide { "%A" } else { "%a" })
+                                .to_string(),
                             30.,
                             metro::WHITE,
                             0,
@@ -409,6 +311,42 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                     }
                     tile.unwrap_or(wp8::TileFace::Icon(Symbol::None))
                         .paint(&mut ui, rect, span, tile_color, &name);
+                    let count = self
+                        .notifications
+                        .iter()
+                        .filter(|n| {
+                            if n.snoozed || n.dismissing || n.ongoing {
+                                return false;
+                            }
+                            match &app {
+                                HomeApp::Builtin(id) => n.target_app == Some(*id),
+                                HomeApp::Desktop(id) => {
+                                    n.target_app.is_none()
+                                        && n.desktop_entry.as_deref().is_some_and(|entry| {
+                                            id.eq_ignore_ascii_case(entry)
+                                                || id.strip_suffix(".desktop").is_some_and(|stem| {
+                                                    stem.eq_ignore_ascii_case(entry)
+                                                })
+                                        })
+                                }
+                                HomeApp::Folder(_) => false,
+                            }
+                        })
+                        .count();
+                    if count > 0 {
+                        let label = if count > 99 {
+                            "99+".into()
+                        } else {
+                            count.to_string()
+                        };
+                        ui.text(
+                            metro::rect(rect.x + rect.width - 44., rect.y + 2., 38., 22.),
+                            &label,
+                            16.,
+                            metro::WHITE,
+                            2,
+                        );
+                    }
                     f.replay_paint(&ui.commands);
                     if angle > 0. || pressed {
                         f.pop_layer();
