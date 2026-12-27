@@ -1211,6 +1211,7 @@ pub struct LauncherDemo<E: EmbeddedApps = NoopEmbeddedApps> {
     drawer_open: bool,
     drawer_anim: Anim,
     start_scroll: f32,
+    reach: metro_bars::Reach,
     start_editor: metro_edit::Editor,
     tile_groups: metro_groups::State,
     drawer_scroll: f32,
@@ -1562,6 +1563,7 @@ impl<E: EmbeddedApps> Default for LauncherDemo<E> {
             drawer_open: false,
             drawer_anim: Anim::at(0.0),
             start_scroll: 0.0,
+            reach: Default::default(),
             start_editor: Default::default(),
             tile_groups: Default::default(),
             drawer_scroll: 0.0,
@@ -4613,6 +4615,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
     }
 
     fn go_home_with_rect(&mut self, from_override: Option<(Rect, f32)>, now: f64) {
+        self.reach.restore(now);
         self.start_editor.finish();
         if self.mode == ShellMode::Home && self.style().grouped_start && !self.drawer_open {
             self.tile_groups.home(now);
@@ -5483,7 +5486,8 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         nav_h: f32,
         now: f64,
     ) -> (PressContext, ActiveGesture) {
-        if !phone.contains(pt) {
+        if !phone.contains(pt) || (self.style().phone_bars
+            && pt[1] >= phone.y - self.reach.offset + phone.height - nav_h) {
             return (PressContext::None, ActiveGesture::None);
         }
         if self.power_open || self.power_anim.value > 0.08 || self.active_apps_open {
@@ -5631,10 +5635,6 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         // 4. Top Status Bar pull-down trigger (works on EVERY screen & app!)
         if pt[1] <= phone.y + status_h + 14.0 {
             return (PressContext::StatusBar, ActiveGesture::None);
-        }
-
-        if self.style().phone_bars && pt[1] >= phone.y + phone.height - self.nav_bar_height() {
-            return (PressContext::None, ActiveGesture::None);
         }
 
         // 5. Bottom Gesture Navigation Pill (works in Gestural mode on EVERY screen & app!)
@@ -7513,7 +7513,12 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             viewport
         };
 
-        self.last_phone_rect = phone;
+        let display = phone;
+        self.last_phone_rect = display;
+        if !self.style().phone_bars || self.lockscreen.locked || self.power_open
+            || !matches!(self.power_state, PowerState::Running) {
+            self.reach = Default::default();
+        }
 
         if self.has_transparent_background() {
             f.clear(Color(0, 0, 0, 0));
@@ -7581,6 +7586,23 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         self.finish_app_opening(now, reduced);
         let status_h = 31.0;
         let nav_h = self.nav_bar_height();
+        let nav_rect = Rect {
+            x: display.x,
+            y: display.y + display.height - nav_h,
+            width: display.width,
+            height: nav_h,
+        };
+        let start = Rect {
+            x: nav_rect.x + nav_rect.width / 3.,
+            width: nav_rect.width / 3.,
+            ..nav_rect
+        };
+        if self.reach.single_tap(f, start, now) {
+            self.go_home(now);
+        }
+        let scale = if reduced { 0. } else { self.sys.anim_scale() };
+        let phone = self.reach.position(f, display, now, scale);
+        self.last_phone_rect = phone;
         let mut quick_switch_arrival = None;
         if let Some(mut switch) = self.quick_switch.take()
             && self.fullscreen_task() == Some(switch.outgoing)
@@ -8081,12 +8103,6 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             width: phone.width,
             height: status_h,
         };
-        let nav_rect = Rect {
-            x: phone.x,
-            y: phone.y + phone.height - nav_h,
-            width: phone.width,
-            height: nav_h,
-        };
 
         let ime_hovered = (self.ime_target.is_some() || self.ime_anim.value > 0.1)
             && pointer.is_some_and(|p| p[1] >= phone.y + phone.height - nav_h - 236.0);
@@ -8104,6 +8120,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         let live_wayland = self.shows_wayland_surface();
         if self.has_transparent_background() {
             f.clear(Color(0, 0, 0, 0));
+        }
+        // The transparent client clear must precede the opaque restore area.
+        if self.reach.offset > 0. {
+            f.paint_rect(Rect { height: self.reach.offset, ..display }, 0., bhoo::systems::metro::BLACK);
         }
         let top_overlay_blocks = shade_visible
             || self.power_open
@@ -8223,10 +8243,16 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             && ((self.qs_edit_open && self.qs_edit_anim.value >= 1.0)
                 || (!shade_dismissing && shade_s1 >= 0.5));
 
-        // Clip entire phone display cleanly inside `phone`; suppress child pointer input whenever
-        // our unified gesture engine has intercepted a drag (zero stray clicks on release!)
-        f.within(phone, |f| {
+        // Layout uses the translated origin, keeping both rendering and hit tests
+        // in display coordinates. The navigation strip stays outside the clip.
+        let content_clip = if self.reach.offset > 0. {
+            Rect { height: (nav_rect.y - phone.y).max(0.), ..phone }
+        } else {
+            display
+        };
+        f.within(display, |f| {
             f.cancel_pointer_input(suppress_child_input, |f| {
+                f.within(content_clip, |f| {
                 // === LAYER 1 / 2 / 3: Main Shell Content & App Open/Close Transitions ===
                 if !shade_occludes_below {
                 f.without_input(top_overlay_blocks || active_transition_t.is_some(), |f| {
@@ -8677,6 +8703,8 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                     });
                 }
 
+                });
+
                 // === Bottom Navigation Bar (Gesture pill or 3-Button bar) ===
                 let nav_light_ink = self.nav_bar_light_ink();
                 let nav_seam = quick_switch.map(|(outgoing, incoming, offset, span)| {
@@ -8688,13 +8716,15 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                         (phone.x + phone.width + offset, outgoing_ink, incoming_ink)
                     }
                 });
-                if self.shade_anim.value < 0.45 && !self.power_open && (!opening_from_shade || self.style().phone_bars) {
+                if (self.shade_anim.value < 0.45 || self.reach.offset > 0.) && !self.power_open
+                    && (!opening_from_shade || self.style().phone_bars) {
                     f.without_input(modal_over_shade, |f| {
                         self.render_nav_bar(f, nav_rect, nav_light_ink, nav_seam, now);
                     });
                 }
 
                 // === LAYER 5: Volume Side Panel, Active Apps Dialog, Power Menu ===
+                let phone = display;
                 if self.vol_anim.value > 0.005 || self.vol_open {
                     self.render_volume_panel(f, phone, now);
                 }
@@ -8709,6 +8739,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 }
             });
 
+            let phone = display;
             // === LAYER 6: Android 13 Edge-Back Folding Chevron Indicator ===
             if let Some((from_left, _start_y, cur_y, pull, committed)) = active_edge_back {
                 self.render_edge_back_indicator(f, phone, from_left, cur_y, pull, committed);
@@ -8768,7 +8799,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         if desktop_frame {
             icons::paint_rounded_screen_mask(
                 f,
-                phone,
+                display,
                 self.display_corner_radius,
                 Color(0x0B, 0x0C, 0x10, 255),
             );

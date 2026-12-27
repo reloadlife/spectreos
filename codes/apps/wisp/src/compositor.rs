@@ -2895,7 +2895,10 @@ impl WispCompositorState {
     fn handle_touch_down(&mut self, slot: i32, pos: Point<f64, Logical>, time: u32) {
         let logical_w = (self.phys_size[0] as f32 / self.scale).round();
         let logical_h = (self.phys_size[1] as f32 / self.scale).round();
-        let on_status_bar = pos.y <= (TOP_BAR_H + 14.0) as f64;
+        // The native client keeps its full buffer. Route touch relative to the
+        // same moving origin used for scanout, excluding the restore area.
+        let app_top = TOP_BAR_H + self.shell.reach.offset;
+        let on_status_bar = pos.y <= (app_top + 14.0) as f64;
 
         self.last_activity = Instant::now();
         if self.screen_dimmed {
@@ -2970,7 +2973,7 @@ impl WispCompositorState {
             && let Some(idx) = self.active_wayland_idx
             && let Some(managed) = self.wayland_apps.get(idx)
         {
-            let app_loc: Point<f64, Logical> = (pos.x, pos.y - TOP_BAR_H as f64).into();
+            let app_loc: Point<f64, Logical> = (pos.x, pos.y - app_top as f64).into();
             let popup_hit = managed
                 .window
                 .surface_under(app_loc, WindowSurfaceType::POPUP);
@@ -2990,7 +2993,7 @@ impl WispCompositorState {
                 && let Some(touch) = self.seat.get_touch()
             {
                 let origin: Point<f64, Logical> =
-                    (surf_off.x as f64, surf_off.y as f64 + TOP_BAR_H as f64).into();
+                    (surf_off.x as f64, surf_off.y as f64 + app_top as f64).into();
                 self.active_wayland_touch_slots.insert(slot);
                 self.touch_target_wayland = true;
                 self.active_touch_surface = Some((surface.clone(), origin, false));
@@ -3041,7 +3044,7 @@ impl WispCompositorState {
                 .map(|(s, o, _)| (s.clone(), *o))
                 .or_else(|| {
                     self.active_wayland_surface()
-                        .map(|s| (s, (0.0, TOP_BAR_H as f64).into()))
+                        .map(|s| (s, (0.0, (TOP_BAR_H + self.shell.reach.offset) as f64).into()))
                 });
             if let Some((surface, origin)) = focus
                 && let Some(touch) = self.seat.get_touch()
@@ -3420,8 +3423,9 @@ impl WispCompositorState {
                     shell.show(frame, vp.width, vp.height, inp, compose_body);
                 });
         }
-        self.previous_frame_is_settings = !self.shell.settings_app.private_wifi_visible() &&
-            matches!(self.shell.mode, ShellMode::Fullscreen(AppId::Settings))
+        self.previous_frame_is_settings = self.shell.reach.offset == 0.
+            && !self.shell.settings_app.private_wifi_visible()
+            && matches!(self.shell.mode, ShellMode::Fullscreen(AppId::Settings))
                 && matches!(self.shell.app_transition, AppTransition::None)
                 && !self.shell.lockscreen.locked
                 && self.shell.shade_stage == 0
@@ -3574,7 +3578,7 @@ impl WispCompositorState {
             && let Some(managed) = self.wayland_apps.get(idx)
         {
             if !opaque {
-                let top_px = (TOP_BAR_H * scale).round() as i32;
+                let top_px = ((TOP_BAR_H + self.shell.reach.offset) * scale).round() as i32;
                 let app_elements = managed
                     .window
                     .render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
@@ -3602,7 +3606,7 @@ impl WispCompositorState {
             for (layer, geo) in &bg_layers {
                 let loc_px: Point<i32, Physical> = (
                     (geo.loc.x as f32 * scale).round() as i32,
-                    (geo.loc.y as f32 * scale).round() as i32,
+                    ((geo.loc.y as f32 + self.shell.reach.offset) * scale).round() as i32,
                 )
                     .into();
                 let layer_els = layer.render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(

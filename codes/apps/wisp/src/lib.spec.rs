@@ -3450,6 +3450,9 @@ fn phone_navigation_returns_searches_and_preserves_android_mode() {
     tap(&mut ui, &mut shell, 80., 0.1);
     assert_eq!(shell.settings_app.current_page(), settings::SettingsPage::Home);
     tap(&mut ui, &mut shell, 200., 0.6);
+    assert_eq!(shell.mode, ShellMode::Fullscreen(AppId::Settings));
+    assert!(ui.next_wakeup().is_some_and(|t| t <= 0.911));
+    step(&mut ui, &mut shell, 0.92, None, false, false, touch);
     assert_eq!(shell.mode, ShellMode::Home);
     step(&mut ui, &mut shell, 1.4, None, false, false, touch);
     tap(&mut ui, &mut shell, 340., 1.5);
@@ -3801,4 +3804,90 @@ fn start_insert_dwell_edge_pan_and_cancel_preserve_layout() {
     shell.drop_tile(view,false,3.3);
     assert_eq!(positions,shell.start_editor.positions(&shell.start_pins()));
     assert!(shell.start_editor.drag.is_none() && shell.start_editor.strip.is_none());
+}
+
+#[test]
+fn spectre_double_tap_lowers_current_app_and_restores_from_gap() {
+    for style in [settings::ShellStyle::WindowsPhone, settings::ShellStyle::Windows8] {
+        let mut ui = Ui::default();
+        let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+        shell.sys.shell_style = style;
+        shell.sys.anim_scale_idx = 2;
+        shell.set_capture_preset("settings_display");
+        let touch = PointerKind::Touch;
+        let tap = |ui: &mut Ui, shell: &mut LauncherDemo, point, t| {
+            step(ui, shell, t, Some(point), true, false, touch);
+            step(ui, shell, t + 0.04, Some(point), false, true, touch);
+        };
+        let bounds = |ui: &Ui, label: &str| ui.semantics().iter()
+            .find(|n| n.label.as_ref()==label && n.enabled)
+            .unwrap_or_else(|| panic!("missing {label}")).bounds;
+        step(&mut ui, &mut shell, 1., None, false, false, touch);
+        let full = bounds(&ui, "System style");
+        let start = bounds(&ui, "Start");
+        tap(&mut ui, &mut shell, [205.,820.], 1.1);
+        tap(&mut ui, &mut shell, [205.,820.], 1.3);
+        step(&mut ui, &mut shell, 1.54, None, false, false, touch);
+        assert!((shell.reach.offset - 423. * 0.94).abs() < 0.1);
+        step(&mut ui, &mut shell, 2., None, false, false, touch);
+        assert_eq!(shell.mode, ShellMode::Fullscreen(AppId::Settings));
+        assert_eq!(bounds(&ui, "Start"), start);
+        assert_eq!(bounds(&ui, "Restore full height").height, 423.);
+        let shifted = bounds(&ui, "System style");
+        assert_eq!(shifted, Rect { y: full.y + 423., ..full });
+        tap(&mut ui, &mut shell, [205., shifted.y+shifted.height/2.], 2.1);
+        step(&mut ui, &mut shell, 2.6, None, false, false, touch);
+        assert!(ui.semantics().iter().any(|n| n.label.as_ref()=="Android" && n.role==Role::Radio));
+        tap(&mut ui, &mut shell, [200.,140.], 2.7);
+        step(&mut ui, &mut shell, 3.4, None, false, false, touch);
+        assert_eq!(shell.reach.offset, 0.);
+        assert_eq!(shell.mode, ShellMode::Fullscreen(AppId::Settings));
+        assert!(!ui.semantics().iter().any(|n| n.label.as_ref()=="Restore full height"));
+    }
+}
+
+#[test]
+fn spectre_double_tap_toggles_with_motion_disabled_and_resets_on_lock() {
+    let mut ui = Ui::default();
+    let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+    shell.sys.shell_style = settings::ShellStyle::WindowsPhone;
+    shell.sys.anim_scale_idx = 0;
+    let touch = PointerKind::Touch;
+    step(&mut ui, &mut shell, 0., None, false, false, touch);
+    for (t, offset) in [(1.,423.), (2.,0.), (3.,423.)] {
+        for at in [t, t+0.15] {
+            step(&mut ui, &mut shell, at, Some([205.,820.]), true, false, touch);
+            step(&mut ui, &mut shell, at+0.04, Some([205.,820.]), false, true, touch);
+        }
+        step(&mut ui, &mut shell, t+0.21, None, false, false, touch);
+        assert_eq!(shell.reach.offset, offset);
+        assert_eq!(shell.mode, ShellMode::Home);
+    }
+    shell.lockscreen.lock();
+    step(&mut ui, &mut shell, 4., None, false, false, touch);
+    assert_eq!(shell.reach.offset, 0.);
+}
+
+#[test]
+fn spectre_cancelled_second_tap_does_not_arm_the_next_tap() {
+    let mut ui = Ui::default();
+    let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+    shell.sys.shell_style = settings::ShellStyle::WindowsPhone;
+    shell.set_capture_preset("settings");
+    let touch = PointerKind::Touch;
+    let pos = Some([205.,820.]);
+    step(&mut ui, &mut shell, 0., None, false, false, touch);
+    step(&mut ui, &mut shell, 0.1, pos, true, false, touch);
+    step(&mut ui, &mut shell, 0.15, pos, false, true, touch);
+    step(&mut ui, &mut shell, 0.2, pos, true, false, touch);
+    let bounds = shell.last_phone_rect;
+    let input = Input { time: 0.25, cancelled: true, pointer_kind: touch, ..Input::default() };
+    ui.frame(input, bounds, 0., |f| shell.show(f, bounds.width, bounds.height, input, &mut String::new()));
+    step(&mut ui, &mut shell, 0.8, None, false, false, touch);
+    assert_eq!(shell.mode, ShellMode::Fullscreen(AppId::Settings));
+    step(&mut ui, &mut shell, 1., pos, true, false, touch);
+    step(&mut ui, &mut shell, 1.05, pos, false, true, touch);
+    step(&mut ui, &mut shell, 1.32, None, false, false, touch);
+    assert_eq!(shell.mode, ShellMode::Home);
+    assert_eq!(shell.reach.offset, 0.);
 }

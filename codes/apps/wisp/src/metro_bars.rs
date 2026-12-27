@@ -1,5 +1,5 @@
 use super::*;
-use bhoo::systems::metro::{self, Phone};
+use bhoo::systems::metro::{self, Phone, reach};
 use chrono::Timelike;
 
 #[derive(Clone, Copy)]
@@ -7,6 +7,100 @@ enum Key {
     Back,
     Start,
     Search,
+}
+
+/// Keep the Start tap pending until a second contact or the gesture deadline.
+/// The animation runs on the scaled clock, while tap timing uses wall time.
+#[derive(Default)]
+pub(super) struct Reach {
+    viewport: reach::Viewport,
+    pending: Option<f64>,
+    second: bool,
+    scale: f64,
+    pub offset: f32,
+}
+
+impl Reach {
+    fn ms(&self, now: f64) -> f64 {
+        now * 1000. / self.scale.max(0.01)
+    }
+
+    pub fn restore(&mut self, now: f64) {
+        self.pending = None;
+        self.second = false;
+        self.viewport.set(false, self.ms(now), self.scale <= 0.01);
+    }
+
+    fn tap(&mut self, f: &mut Frame<'_>, now: f64) {
+        if std::mem::take(&mut self.second) {
+            self.viewport
+                .set(!self.viewport.lowered(), self.ms(now), self.scale <= 0.01);
+            f.continuous(f.viewport());
+        } else {
+            let deadline = now + reach::DOUBLE_TAP_MS / 1000.;
+            self.pending = Some(deadline);
+            f.wake_at(deadline);
+        }
+    }
+
+    pub fn single_tap(&mut self, f: &mut Frame<'_>, start: Rect, now: f64) -> bool {
+        let input = f.input();
+        if input.pressed {
+            self.second = false;
+        }
+        if input.cancelled || input.blurred {
+            self.pending = None;
+            self.second = false;
+        }
+        let Some(deadline) = self.pending else {
+            return false;
+        };
+        if now > deadline || (now >= deadline && !input.pressed) {
+            self.pending = None;
+            return true;
+        }
+        if input.pressed {
+            self.pending = None;
+            self.second = input.pointer.is_some_and(|p| start.contains(p));
+        } else {
+            f.wake_at(deadline);
+        }
+        false
+    }
+
+    pub fn position(&mut self, f: &mut Frame<'_>, display: Rect, now: f64, scale: f32) -> Rect {
+        self.scale = scale as f64;
+        if self.scale <= 0.01 {
+            self.viewport.finish();
+        }
+        let ms = self.ms(now);
+        self.offset = self.viewport.offset(ms, display.height);
+        if self.viewport.active(ms) {
+            f.continuous(display);
+        }
+        if self.offset > 0. {
+            let gap = Rect {
+                height: self.offset,
+                ..display
+            };
+            if f.target(
+                SHELL_ID + 36,
+                gap,
+                "Restore full height",
+                true,
+                Role::Button,
+            )
+            .clicked
+            {
+                self.restore(now);
+                f.continuous(display);
+            }
+        }
+        Rect {
+            y: display.y + self.offset,
+            ..display
+        }
+    }
 }
 
 impl<E: EmbeddedApps> LauncherDemo<E> {
@@ -109,7 +203,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             self.trigger_haptic(services::HapticEffect::Click);
             match key.action {
                 Key::Back => self.go_back(now),
-                Key::Start => self.go_home(now),
+                Key::Start => self.reach.tap(f, now),
                 Key::Search => {
                     self.go_home(now);
                     self.app_transition = AppTransition::None;
