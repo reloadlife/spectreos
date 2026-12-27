@@ -275,12 +275,7 @@ impl WifiPanel {
             height: 48.,
         };
         f.paint_rect(field, p.corner(14.), p.surface_container);
-        f.styled_text(
-            field,
-            &"•".repeat(self.entry.chars().count()),
-            p.on_surface,
-            text_style(20., 500, 1),
-        );
+        crate::keypad::paint_password_dots(f, field.inset(6.), self.entry.chars().count(), p.on_surface, true);
         let input = f.input();
         let event = if pin {
             match paint_pin_keypad(

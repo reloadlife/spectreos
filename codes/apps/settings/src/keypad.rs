@@ -15,6 +15,39 @@ pub enum KeyPadEvent {
     Submit,
 }
 
+/// Paint a password mask independently of the current font. For long input,
+/// keep the newest dots readable and fade the leading edge to show overflow.
+/// Returns the x coordinate for the insertion caret.
+pub fn paint_password_dots(
+    f: &mut Frame<'_>,
+    field: Rect,
+    count: usize,
+    ink: Color,
+    centered: bool,
+) -> f32 {
+    if count == 0 || field.width <= 0. || field.height <= 0. {
+        return field.x;
+    }
+    let capacity = ((field.width / 13.).floor() as usize).max(1);
+    let visible = count.min(capacity);
+    let pitch = (field.width / visible as f32).min(23.);
+    let diameter = (pitch * 0.72).min(field.height);
+    let width = pitch * visible as f32;
+    let left = field.x + if centered { (field.width - width) * 0.5 } else { 0. };
+    for i in 0..visible {
+        let overflow = count > visible && i == 0;
+        let size = if overflow { diameter * 0.6 } else { diameter };
+        let dot = Rect {
+            x: left + (i as f32 + 0.5) * pitch - size * 0.5,
+            y: field.y + (field.height - size) * 0.5,
+            width: size,
+            height: size,
+        };
+        f.paint_rect(dot, size * 0.5, if overflow { ink.opacity(0.55) } else { ink });
+    }
+    left + width
+}
+
 /// Reusable Android 13 Material You circular numeric PIN keypad built with `libbhoo`.
 pub fn paint_pin_keypad(
     f: &mut Frame<'_>,
@@ -400,4 +433,43 @@ pub fn paint_qwerty_keyboard_themed(
     }
 
     event
+}
+
+#[cfg(test)]
+mod mask_tests {
+    use super::*;
+    use bhoo::{DrawCommand, Ui};
+
+    #[test]
+    fn large_dots_stay_inside_the_field_and_leave_room_for_the_caret() {
+        let field = Rect { x: 16., y: 10., width: 208., height: 44. };
+        let mut ui = Ui::default();
+        for (count, centered) in [(0, true), (6, true), (12, true), (32, true), (64, false)] {
+            let mut end = 0.;
+            let commands = ui.frame(Input::default(), field, 0., |f| {
+                end = paint_password_dots(f, field, count, Color(255, 255, 255, 255), centered);
+            });
+            assert!(end <= field.x + field.width);
+            let mut dots = Vec::new();
+            for cmd in &commands {
+                if let DrawCommand::RoundedRect { bounds, radius, .. } = cmd {
+                    assert_eq!(bounds.width, bounds.height);
+                    assert_eq!(bounds.width, 2. * radius);
+                    assert!(bounds.x >= field.x && bounds.x + bounds.width <= end);
+                    if count <= 12 {
+                        assert!(bounds.width >= 12.);
+                    }
+                    dots.push(bounds);
+                }
+            }
+            assert_eq!(dots.len(), count.min(16));
+            assert!(dots.windows(2).all(|pair| pair[0].x + pair[0].width < pair[1].x));
+            if centered && (1..=12).contains(&count) {
+                let left = dots[0].x - field.x;
+                let last = dots.last().unwrap();
+                let right = field.x + field.width - last.x - last.width;
+                assert!((left - right).abs() < 0.001);
+            }
+        }
+    }
 }

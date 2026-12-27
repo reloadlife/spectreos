@@ -3749,17 +3749,11 @@ impl SettingsApp {
                             y += 28.0;
                             let field = Rect { x: x + 16.0, y, width: w - 32.0, height: 44.0 };
                             f.paint_rect(field, p.corner(14.0), p.surface_container);
-                            let masked = if self.fp.state.pin_entry.is_empty() {
-                                "Enter PIN (4–12 digits)".to_string()
+                            if self.fp.state.pin_entry.is_empty() {
+                                f.styled_text(field, "Enter PIN (4–12 digits)", p.on_surface_variant, text_style(17.0, 600, 1));
                             } else {
-                                "• ".repeat(self.fp.state.pin_entry.len()).trim_end().to_string()
-                            };
-                            f.styled_text(
-                                field,
-                                &masked,
-                                if self.fp.state.pin_entry.is_empty() { p.on_surface_variant } else { p.on_surface },
-                                text_style(17.0, 600, 1),
-                            );
+                                keypad::paint_password_dots(f, field.inset(6.), self.fp.state.pin_entry.chars().count(), p.on_surface, true);
+                            }
                             y += 54.0;
                             let keypad_rect = Rect { x: x + 16.0, y, width: w - 32.0, height: 260.0 };
                             let inp = f.input();
@@ -3890,17 +3884,11 @@ impl SettingsApp {
                                 y += 34.0;
                                 let field = Rect { x: x + 16.0, y, width: w - 32.0, height: 46.0 };
                                 f.paint_rect(field, p.corner(14.0), p.surface_container);
-                                let masked = if self.lock_entry.is_empty() {
-                                    "Enter current secret".to_string()
+                                if self.lock_entry.is_empty() {
+                                    f.styled_text(field, "Enter current secret", p.on_surface_variant, text_style(18.0, 600, 1));
                                 } else {
-                                    "• ".repeat(self.lock_entry.len()).trim_end().to_string()
-                                };
-                                f.styled_text(
-                                    field,
-                                    &masked,
-                                    if self.lock_entry.is_empty() { p.on_surface_variant } else { p.on_surface },
-                                    text_style(18.0, 600, 1),
-                                );
+                                    keypad::paint_password_dots(f, field.inset(6.), self.lock_entry.chars().count(), p.on_surface, true);
+                                }
                                 y += 60.0;
                                 if sys.lock_method == LockMethod::Pin {
                                     match paint_pin_keypad(
@@ -4010,19 +3998,13 @@ impl SettingsApp {
                                 y += 34.0;
                                 let field = Rect { x: x + 16.0, y, width: w - 32.0, height: 46.0 };
                                 f.paint_rect(field, p.corner(14.0), p.surface_container);
-                                let shown = if self.lock_entry.is_empty() {
-                                    if target == LockMethod::Pin { "New PIN" } else { "New password" }.to_string()
+                                if self.lock_entry.is_empty() {
+                                    f.styled_text(field, if target == LockMethod::Pin { "New PIN" } else { "New password" }, p.on_surface_variant, text_style(17.5, 600, 1));
                                 } else if target == LockMethod::Password {
-                                    self.lock_entry.clone()
+                                    f.styled_text(field, &self.lock_entry, p.on_surface, text_style(17.5, 600, 1));
                                 } else {
-                                    "• ".repeat(self.lock_entry.len()).trim_end().to_string()
-                                };
-                                f.styled_text(
-                                    field,
-                                    &shown,
-                                    if self.lock_entry.is_empty() { p.on_surface_variant } else { p.on_surface },
-                                    text_style(17.5, 600, 1),
-                                );
+                                    keypad::paint_password_dots(f, field.inset(6.), self.lock_entry.chars().count(), p.on_surface, true);
+                                }
                                 y += 58.0;
 
                                 let mut submitted = false;
@@ -4595,16 +4577,21 @@ impl SettingsApp {
         f.paint_rect(box_rect, p.corner(12.0), border_color);
         f.paint_rect(box_rect.inset(border_w), (12.0 - border_w).max(0.0), fill_color);
 
-        let masked = "•".repeat(self.wifi_password.chars().count());
-        let displayed = if self.wifi_password_visible { self.wifi_password.as_str() } else { masked.as_str() };
-        let placeholder = if saved { "Leave blank to use saved" } else { "Enter password" };
-        let (text, text_color) = if displayed.is_empty() {
-            (placeholder, p.on_surface_variant.opacity(0.75))
+        let style = text_style(16.0, 400, 0);
+        if self.wifi_password.is_empty() || self.wifi_password_visible {
+            let placeholder = if saved { "Leave blank to use saved" } else { "Enter password" };
+            let (text, ink) = if self.wifi_password.is_empty() {
+                (placeholder, p.on_surface_variant.opacity(0.75))
+            } else {
+                (self.wifi_password.as_str(), p.on_surface)
+            };
+            f.styled_text(text_field, text, ink, style);
+            f.paint_text_caret(text_field, &self.wifi_password, style, p.primary, focused);
         } else {
-            (displayed, p.on_surface)
-        };
-        f.styled_text(text_field, text, text_color, text_style(16.0, 400, 0));
-        f.paint_text_caret(text_field, displayed, text_style(16.0, 400, 0), p.primary, focused);
+            let dots = Rect { width: (text_field.width - 3.).max(0.), ..text_field };
+            let x = keypad::paint_password_dots(f, dots, self.wifi_password.chars().count(), p.on_surface, false);
+            f.paint_text_caret(Rect { x, width: 3., ..text_field }, "", style, p.primary, focused);
+        }
         let toggle = Rect {
             x: box_rect.x + box_rect.width - 46.0,
             y: box_rect.y + (box_rect.height - 42.0) * 0.5,

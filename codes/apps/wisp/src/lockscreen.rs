@@ -33,6 +33,8 @@ const ID_SWIPE_ANIM: u64 = LOCK_ID_BASE + 11;
 const ID_EMERGENCY_CALL: u64 = LOCK_ID_BASE + 12;
 const ID_NOTIF_CARD_BASE: u64 = LOCK_ID_BASE + 40;
 const UNLOCK_DURATION: f64 = 0.32;
+// The final circle occupies three quarters of its animated shape bounds.
+const PIN_DIAMETER: f32 = 22.;
 
 fn bouncer_colors(p: Palette) -> (Color, Color) {
     if p.dark {
@@ -44,9 +46,9 @@ fn bouncer_colors(p: Palette) -> (Color, Color) {
 
 fn password_field(phone: Rect, slide_y: f32) -> Rect {
     Rect {
-        x: phone.x + phone.width * 0.17,
+        x: phone.x + phone.width * 0.07,
         y: phone.y + phone.height * 0.49 - 44.0 + slide_y,
-        width: phone.width * 0.66,
+        width: phone.width * 0.86,
         height: 44.0,
     }
 }
@@ -1552,7 +1554,7 @@ impl LockScreen {
         match sys.lock_method {
             LockMethod::Pin | LockMethod::Swipe => {
                 let now = f.time();
-                let spacing = ((phone.width - 40.0) / 12.0).min(28.0);
+                let spacing = ((phone.width - 40.0) / 12.0).clamp(4., 30.);
                 let previous_left =
                     cx - self.pin_markers.len().saturating_sub(1) as f32 * spacing * 0.5;
                 if self.pin_markers.len() > self.entry.len() {
@@ -1606,7 +1608,7 @@ impl LockScreen {
                         return false;
                     }
                     let progress = ((now - start) / exit_duration) as f32;
-                    let size = 18.0 * (1.0 - progress);
+                    let size = PIN_DIAMETER.min(spacing - 2.) * (1.0 - progress);
                     let bounds = Rect {
                         x: x - size * 0.5,
                         y: y - size * 0.5,
@@ -1625,7 +1627,7 @@ impl LockScreen {
                     };
                     let x = left + index as f32 * spacing;
                     let entrance = super::emphasized_decelerate((progress / 0.48).min(1.0));
-                    let size = super::lerp(12.0, 24.0, entrance);
+                    let size = super::lerp(12.0, PIN_DIAMETER.min(spacing - 2.) / 0.75, entrance);
                     let bounds = Rect {
                         x: x - size * 0.5,
                         y: y - size * 0.5,
@@ -1719,39 +1721,24 @@ impl LockScreen {
                     0.75,
                     password_ink,
                 );
-                let display = if self.show_password {
-                    self.entry.clone()
-                } else {
-                    "•".repeat(self.entry.chars().count())
+                let content = Rect {
+                    x: field_rect.x + 44.,
+                    width: (field_rect.width - 88.).max(0.),
+                    ..field_rect
                 };
-                if display.is_empty() {
+                if self.entry.is_empty() {
                     f.paint_rect(
-                        Rect {
-                            x: cx,
-                            y: field_rect.y + 12.0,
-                            width: 1.0,
-                            height: 20.0,
-                        },
-                        0.5,
-                        password_ink.opacity(0.35),
+                        Rect { x: cx, y: field_rect.y + 10., width: 2., height: 24. },
+                        1.,
+                        password_ink.opacity(0.55),
+                    );
+                } else if self.show_password {
+                    f.styled_text(content, &self.entry, password_ink, super::text_style(20., 400, 1));
+                } else {
+                    spectre_settings::keypad::paint_password_dots(
+                        f, content, self.entry.chars().count(), password_ink, true,
                     );
                 }
-                f.styled_text(
-                    Rect {
-                        x: field_rect.x + 44.0,
-                        y: field_rect.y,
-                        width: field_rect.width - 88.0,
-                        height: field_rect.height,
-                    },
-                    &display,
-                    password_ink,
-                    TextStyle {
-                        size: 17.0,
-                        weight: 400,
-                        align: 1,
-                        ..TextStyle::default()
-                    },
-                );
 
                 let eye_rect = Rect {
                     x: field_rect.x + field_rect.width - 44.0,
