@@ -2,6 +2,12 @@
 
 All notable changes to SpectreOS Wallpaper & Style (`spectre-wallpaper`) and the bundled Live Wallpaper engine (`spectre-live-wallpaper`) are documented in this file.
 
+## [0.3.0](https://github.com/spectre-oss/spectreos/compare/wallpaper-v0.2.0...wallpaper-v0.3.0) (2026-12-27)
+
+### Features
+
+* **wallpaper:** browse local photos and preview Start backgrounds ([cc335fa](https://github.com/spectre-oss/spectreos/commit/cc335fae556587f17b4314b90489e8bbe7f88b15))
+
 ## [0.2.0](https://github.com/spectre-oss/spectreos/releases/tag/wallpaper-v0.2.0) (2026-12-04)
 
 ### Features
