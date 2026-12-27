@@ -19,6 +19,7 @@ mod apps;
 mod viewfinder;
 mod home_layout;
 mod metro_home;
+mod metro_edit;
 mod metro_groups;
 mod metro_bars;
 mod metro_tasks;
@@ -1210,6 +1211,7 @@ pub struct LauncherDemo<E: EmbeddedApps = NoopEmbeddedApps> {
     drawer_open: bool,
     drawer_anim: Anim,
     start_scroll: f32,
+    start_editor: metro_edit::Editor,
     tile_groups: metro_groups::State,
     drawer_scroll: f32,
     drawer_search: String,
@@ -1560,6 +1562,7 @@ impl<E: EmbeddedApps> Default for LauncherDemo<E> {
             drawer_open: false,
             drawer_anim: Anim::at(0.0),
             start_scroll: 0.0,
+            start_editor: Default::default(),
             tile_groups: Default::default(),
             drawer_scroll: 0.0,
             drawer_search: String::new(),
@@ -1913,6 +1916,8 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             self.tasks.clear();
             self.notifications.clear();
             self.active_bg_apps.clear();
+            #[cfg(not(target_arch = "wasm32"))]
+            self.start_editor.load();
             let previous_grid = self.sys.grid_dims();
             #[cfg(not(target_arch = "wasm32"))]
             let previous_grid = if let Some(layout) = HomeLayout::load() {
@@ -4157,6 +4162,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             || self.shade_stage > 0
             || self.vol_open
             || self.task_menu_idx.is_some()
+            || self.start_editor.active
             || self.home_popup != HomePopup::None
             || self.widgets_open
             || self.drawer_open
@@ -4607,6 +4613,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
     }
 
     fn go_home_with_rect(&mut self, from_override: Option<(Rect, f32)>, now: f64) {
+        self.start_editor.finish();
         if self.mode == ShellMode::Home && self.style().grouped_start && !self.drawer_open {
             self.tile_groups.home(now);
         }
@@ -5125,6 +5132,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         }
         if self.task_menu_idx.is_some() {
             self.task_menu_idx = None;
+            return;
+        }
+        if self.start_editor.active {
+            self.start_editor.finish();
             return;
         }
         if self.home_popup != HomePopup::None {
@@ -5755,6 +5766,9 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
 
         // 10. Home Screen & Launcher Overlays
         if self.mode == ShellMode::Home {
+            if self.start_editor.bar.is_some_and(|r| r.contains(pt)) || self.start_editor.from_list {
+                return (PressContext::None, ActiveGesture::None);
+            }
             if self.home_popup != HomePopup::None {
                 return (PressContext::None, ActiveGesture::None);
             }
@@ -5909,7 +5923,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             self.pressed_drawer_icon = None;
             if matches!(ctx, PressContext::DrawerBody { in_header: false })
                 && self.drawer_open
-                && !self.sys.lock_layout
+                && (!self.sys.lock_layout || self.style().app_list)
                 && let Some((app, _, center)) = self
                     .last_drawer_icon_rects
                     .iter()
@@ -5977,6 +5991,52 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 // Long-press check on Home screen before slop is exceeded
                 if self.gesture == ActiveGesture::None {
                     match self.press_ctx {
+                        PressContext::HomeBlank if self.style().tiles
+                            && !(self.style().grouped_start && self.tile_groups.directory)
+                            && !self.start_editor.bar.is_some_and(|r| r.contains(self.press_origin)) => {
+                            if !self.long_press_fired && dist < TOUCH_SLOP {
+                                if now - self.press_time >= 0.4 {
+                                    self.long_press_fired = true;
+                                    suppress_child_input = true;
+                                    if self.sys.lock_layout {
+                                        self.show_toast("Home layout is locked", now);
+                                    } else {
+                                        let layout = self.start_layout(phone, status_h, nav_h);
+                                        let tile = layout.apps.into_iter().find(|(_, r, _)| r.contains(self.press_origin));
+                                        let rect = tile.as_ref().map(|(_, r, _)| *r);
+                                        self.start_editor.select(tile.map(|(app, _, _)| app), rect, false);
+                                        self.trigger_haptic(services::HapticEffect::Tick);
+                                    }
+                                } else {
+                                    f.continuous(phone);
+                                }
+                            } else if dist >= TOUCH_SLOP && self.start_editor.active
+                                && let Some(selected) = &self.start_editor.selected
+                                && self.start_layout(phone, status_h, nav_h).apps.iter()
+                                    .any(|(app, r, _)| app == selected && r.contains(self.press_origin))
+                            {
+                                self.long_press_fired = true;
+                                self.start_editor.drag = Some(pt);
+                                suppress_child_input = true;
+                            }
+                        }
+                        PressContext::DrawerBody { .. } if self.style().app_list && !self.long_press_fired
+                            && dist < TOUCH_SLOP && self.pressed_drawer_icon.is_some() => {
+                            if now - self.press_time >= 0.4 {
+                                if self.sys.lock_layout {
+                                    self.show_toast("Home layout is locked", now);
+                                } else if let Some((app, _)) = &self.pressed_drawer_icon {
+                                    self.start_editor.select(Some(app.clone()), Some(Rect {
+                                        x: pt[0], y: pt[1], width: 0., height: 0.
+                                    }), true);
+                                }
+                                self.long_press_fired = true;
+                                self.ime_target = None;
+                                self.ime_anim.set(0., now, 0.2, 0.18);
+                                self.trigger_haptic(services::HapticEffect::Tick);
+                                suppress_child_input = true;
+                            } else { f.continuous(phone); }
+                        }
                         PressContext::HomeBlank if !self.style().tiles => {
                             if !self.long_press_fired && dist < 14.0 {
                                 if now - self.press_time >= 0.36 {
@@ -6766,6 +6826,13 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             let [vx, vy] = self.vel_tracker.velocity(now);
             let active = self.gesture;
             let prev_press_ctx = self.press_ctx;
+            if let Some(point) = self.start_editor.drag.take()
+                && input.released && !input.cancelled && !input.blurred
+                && let Some((app, _, _)) = self.start_layout(phone, status_h, nav_h).apps
+                    .into_iter().find(|(_, r, _)| r.contains(point))
+            {
+                self.drop_tile(&app, now);
+            }
             let was_long_press = self.long_press_fired;
             let pressed_drawer_icon = self.pressed_drawer_icon.take();
             self.pointer_down = false;
@@ -10453,15 +10520,28 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 f.paint_rect(phone, 0.0, bhoo::systems::metro::BLACK);
                 f.push_transform(pivot, [0.0; 2], [panel.backdrop_scale(); 2], 0.0);
             }
-            // The opaque app list owns the entire screen, including tap targets.
-            if self.drawer_anim.value < 1.0 {
-                self.render_metro_home(f, phone, status_h, nav_h, now, ext_alpha);
+            if self.start_editor.active && (self.mode != ShellMode::Home || self.sys.lock_layout
+                || self.drawer_open != self.start_editor.from_list
+                || (self.style().grouped_start && self.tile_groups.directory)) {
+                self.start_editor.finish();
             }
-            if pulling {
-                f.pop_transform();
-            }
-            if self.drawer_anim.value > 0.005 || self.drawer_open {
-                self.render_app_drawer(f, phone, status_h, nav_h, pointer, now);
+            let blocked = self.start_editor.from_list || self.start_editor.drag.is_some()
+                || self.start_editor.bar.is_some_and(|r| pointer.is_some_and(|pt| r.contains(pt)));
+            f.without_input(blocked, |f| {
+                if self.drawer_anim.value < 1.0 {
+                    self.render_metro_home(f, phone, status_h, nav_h, now, ext_alpha);
+                }
+                if pulling {
+                    f.pop_transform();
+                }
+                if self.drawer_anim.value > 0.005 || self.drawer_open {
+                    self.render_app_drawer(f, phone, status_h, nav_h, pointer, now);
+                }
+            });
+            if self.start_editor.active && !self.notification_shade_visible() {
+                let view = bhoo::systems::metro::rect(phone.x, phone.y + status_h, phone.width,
+                    phone.height - status_h - nav_h);
+                self.render_start_editor(f, view, now);
             }
             if let Some(win) = self.freeform {
                 self.render_freeform_window(f, phone, status_h, nav_h, win, pointer, now, gmail_text);

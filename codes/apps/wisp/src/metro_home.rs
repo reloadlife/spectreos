@@ -8,6 +8,7 @@ pub(super) struct StartLayout {
     pub(super) all_apps: Rect,
     pub(super) groups: Vec<String>,
     pub(super) pitch: f32,
+    pub(super) selected_page: Option<usize>,
     pub(super) limit: f32,
 }
 
@@ -43,6 +44,51 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             area: metro::rect(x, y, width, (bottom - y).max(0.)),
             gap: 6.,
         };
+        let pins = self.start_pins();
+        if self.style().grouped_start {
+            let view = metro::rect(
+                phone.x,
+                y - 8.,
+                phone.width,
+                (phone.height - status - nav).max(1.),
+            );
+            return self.grouped_layout(view, pins);
+        }
+        let (apps, spans): (Vec<_>, Vec<_>) = pins.into_iter().unzip();
+        let mut cells = grid.pack(spans.iter().copied());
+        let end = cells.iter().map(|r| r.y + r.height).fold(y, f32::max);
+        let limit = (end + 66. - bottom).max(0.);
+        let offset = self.start_scroll.clamp(0., limit);
+        for cell in &mut cells {
+            cell.y -= offset;
+        }
+        StartLayout {
+            apps: apps
+                .into_iter()
+                .zip(cells)
+                .zip(spans)
+                .map(|((app, rect), span)| (app, rect, span))
+                .collect(),
+            groups: Vec::new(),
+            pitch: 0.,
+            selected_page: None,
+            all_apps: metro::rect(x + width - 52., end + 6. - offset, 52., 52.),
+            limit,
+        }
+    }
+
+    pub(super) fn start_pins(&self) -> Vec<(HomeApp, Span)> {
+        if let Some(pins) = self.start_editor.layout(self.style().grouped_start) {
+            return pins
+                .iter()
+                .filter(|(app, _)| match app {
+                    HomeApp::Builtin(id) => !self.is_app_hidden(*id),
+                    HomeApp::Desktop(id) => self.desktop_shortcut_index(id).is_some(),
+                    HomeApp::Folder(_) => false,
+                })
+                .cloned()
+                .collect();
+        }
         let mut apps = Vec::new();
         for app in self
             .home_dock
@@ -103,34 +149,18 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         } else if blocks % 2 == 1 {
             spans[slot] = Span::Wide;
         }
-        if self.style().grouped_start {
-            let view = metro::rect(
-                phone.x,
-                phone.y + status,
-                phone.width,
-                (phone.height - status - nav).max(1.),
-            );
-            return self.grouped_layout(view, apps);
-        }
-        let mut cells = grid.pack(spans.iter().copied());
-        let end = cells.iter().map(|r| r.y + r.height).fold(y, f32::max);
-        let limit = (end + 66. - bottom).max(0.);
-        let offset = self.start_scroll.clamp(0., limit);
-        for cell in &mut cells {
-            cell.y -= offset;
-        }
-        StartLayout {
-            apps: apps
-                .into_iter()
-                .zip(cells)
-                .zip(spans)
-                .map(|((app, rect), span)| (app, rect, span))
-                .collect(),
-            groups: Vec::new(),
-            pitch: 0.,
-            all_apps: metro::rect(x + width - 52., end + 6. - offset, 52., 52.),
-            limit,
-        }
+        let grouped = self.style().grouped_start;
+        apps.into_iter()
+            .zip(spans)
+            .map(|(app, span)| {
+                let span = if grouped && app != HomeApp::Builtin(AppId::Calendar) {
+                    Span::Square
+                } else {
+                    span
+                };
+                (app, span)
+            })
+            .collect()
     }
 
     pub(super) fn render_metro_home(
@@ -301,6 +331,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 if f.target(TILE_ID + 1, all_apps_rect, "All apps", true, Role::Button)
                     .clicked
                 {
+                    self.start_editor.finish();
                     self.drawer_open = true;
                     self.drawer_anim.set(1.0, now, 0.32, 0.22);
                 }
@@ -439,6 +470,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                     if angle > 0. || pressed {
                         f.pop_layer();
                         f.pop_transform();
+                    }
+                    if self.start_editor.active && age.is_none() {
+                        self.start_editor.tile(f, &app, rect, response.clicked);
+                        continue;
                     }
                     if response.clicked && restore.is_none() {
                         match app {

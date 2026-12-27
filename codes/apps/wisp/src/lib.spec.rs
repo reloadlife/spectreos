@@ -3674,3 +3674,60 @@ fn windows_eight_grid_fits_landscape_and_preserves_phone_pins() {
     }
     assert_eq!(pins, shell.home_icons);
 }
+
+#[test]
+fn start_editor_holds_drag_resize_unpin_and_pin_from_apps() {
+    use bhoo::systems::metro::Span;
+    for style in [settings::ShellStyle::WindowsPhone, settings::ShellStyle::Windows8] {
+        let mut ui = Ui::default();
+        let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+        shell.sys.shell_style = style;
+        shell.sys.lock_layout = false;
+        let original = shell.start_pins();
+        let first = original[0].0.clone();
+        let home = shell.home_icons.clone();
+        let touch = PointerKind::Touch;
+        let center = |r: Rect| [r.x + r.width * 0.5, r.y + r.height * 0.5];
+        let tap = |ui: &mut Ui, shell: &mut LauncherDemo, label: &str, time: f64| {
+            let r = ui.semantics().iter().find(|node| node.enabled && node.label.as_ref() == label)
+                .unwrap_or_else(|| panic!("missing {label} on {style:?}")).bounds;
+            step(ui, shell, time, Some(center(r)), true, false, touch);
+            step(ui, shell, time + 0.05, Some(center(r)), false, true, touch);
+            step(ui, shell, time + 0.5, None, false, false, touch);
+        };
+        step(&mut ui, &mut shell, 0., None, false, false, touch);
+        let point = |name: &str| center(ui.semantics().iter()
+            .find(|n| n.enabled && n.label.as_ref() == name).unwrap().bounds);
+        let src = point(shell.home_shortcut_name(&first));
+        let dst = point(shell.home_shortcut_name(&original[1].0));
+        step(&mut ui, &mut shell, 0.1, Some(src), true, false, touch);
+        step(&mut ui, &mut shell, 0.6, Some(src), false, false, touch);
+        assert!(shell.start_editor.active);
+        step(&mut ui, &mut shell, 0.7, Some(dst), false, false, touch);
+        step(&mut ui, &mut shell, 0.8, Some(dst), false, true, touch);
+        step(&mut ui, &mut shell, 0.9, None, false, false, touch);
+        assert_eq!(shell.mode, ShellMode::Home);
+        assert_eq!(shell.start_pins()[1].0, first);
+        tap(&mut ui, &mut shell, "Earlier", 1.);
+        assert_eq!(shell.start_pins(), original);
+        tap(&mut ui, &mut shell, "Resize", 2.);
+        assert_eq!(shell.start_pins()[0].1, Span::Wide);
+        tap(&mut ui, &mut shell, "Unpin", 3.);
+        assert!(!shell.start_pins().iter().any(|(app, _)| app == &first));
+        shell.drawer_open = true;
+        shell.drawer_anim.set(1., 4., 0.2, 0.2);
+        step(&mut ui, &mut shell, 5., None, false, false, touch);
+        let (app, rect, _) = shell.last_drawer_icon_rects.iter().find(|(a, r, _)|
+            r.height > 42. && !shell.start_pins().iter().any(|(pin, _)| a == pin)).unwrap().clone();
+        let row = Some(center(rect));
+        step(&mut ui, &mut shell, 5.1, row, true, false, touch);
+        step(&mut ui, &mut shell, 5.6, row, false, false, touch);
+        step(&mut ui, &mut shell, 5.7, row, false, true, touch);
+        assert_eq!(shell.mode, ShellMode::Home);
+        tap(&mut ui, &mut shell, "Pin to Start", 6.);
+        assert_eq!(shell.start_pins().last().unwrap().0, app);
+        assert!(!shell.drawer_open && !shell.start_editor.active);
+        assert_eq!(shell.home_icons, home);
+        assert!(shell.start_editor.layout(!style.profile().grouped_start).is_none());
+    }
+}

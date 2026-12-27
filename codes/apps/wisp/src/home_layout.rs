@@ -118,7 +118,7 @@ impl HomeLayout {
         Some(layout)
     }
 
-    fn parse_shortcut(kind: &str, id: &str) -> Option<Option<HomeApp>> {
+    pub(super) fn parse_shortcut(kind: &str, id: &str) -> Option<Option<HomeApp>> {
         match kind {
             "builtin" => Some(
                 AppId::ALL

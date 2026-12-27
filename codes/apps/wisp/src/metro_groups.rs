@@ -22,6 +22,13 @@ impl State {
         now * 1000. / self.scale.max(0.01) as f64
     }
 
+    pub fn reveal(&mut self, layout: &StartLayout, now: f64) {
+        if let Some(page) = layout.selected_page {
+            self.pager
+                .select(page, layout.groups.len(), self.ms(now), self.scale == 0.);
+        }
+    }
+
     pub fn drag(&mut self, dx: f32, now: f64) {
         self.pager.drag(dx, self.pitch, self.count, self.ms(now));
     }
@@ -213,31 +220,54 @@ pub(super) fn color(index: usize) -> Color {
 }
 
 impl<E: EmbeddedApps> LauncherDemo<E> {
-    pub(super) fn grouped_layout(&self, view: Rect, pinned: Vec<HomeApp>) -> StartLayout {
+    pub(super) fn grouped_layout(&self, view: Rect, pinned: Vec<(HomeApp, Span)>) -> StartLayout {
         let available = (view.height - 132.).max(80.);
         let width = (view.width - 54.).max(80.);
         let cols = ((width + GAP) / 155.).floor().clamp(2., 6.) as usize;
         let rows = ((available + GAP) / 150.).round().clamp(1., 5.) as usize;
-        let capacity = cols * rows;
         let side = ((width + GAP) / cols as f32).min((available + GAP) / rows as f32) - GAP;
         let pitch = (side + GAP) * cols as f32 + 18.;
         let mut groups = Vec::new();
         let mut pages = Vec::new();
+        let mut selected_page = None;
         let others: Vec<_> = self
             .drawer_items("")
             .iter()
             .map(DrawerItem::shortcut)
-            .filter(|item| !pinned.contains(item))
+            .filter(|item| !pinned.iter().any(|(app, _)| app == item))
+            .map(|app| (app, Span::Square))
             .collect();
-        for (label, items) in [("Pinned", &pinned), ("Apps", &others)] {
-            for (index, page) in items.chunks(capacity).enumerate() {
-                groups.push(if items.len() <= capacity {
+        for (label, items) in [("Pinned", pinned), ("Apps", others)] {
+            let first = pages.len();
+            let mut slot = 0;
+            for (app, span) in items {
+                let w = if span == Span::Wide { 2 } else { 1 };
+                if slot % cols + w > cols {
+                    slot += cols - slot % cols;
+                }
+                if slot >= cols * rows {
+                    slot = 0;
+                }
+                if slot == 0 {
+                    pages.push(Vec::new());
+                }
+                if self.start_editor.selected.as_ref() == Some(&app) {
+                    selected_page = Some(pages.len() - 1);
+                }
+                pages.last_mut().unwrap().push((app, span, slot, w));
+                slot += w;
+            }
+            let count = pages.len() - first;
+            for i in 1..=count {
+                groups.push(if count == 1 {
                     label.to_owned()
                 } else {
-                    format!("{} {}", label, index + 1)
+                    format!("{label} {i}")
                 });
-                pages.push(page);
             }
+        }
+        if groups.is_empty() {
+            groups.push("Pinned".into());
         }
         let position = self
             .tile_groups
@@ -263,17 +293,9 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 side,
                 GAP,
             );
-            for (index, item) in items.iter().enumerate() {
-                let col = index % cols;
-                let wide = index + 1 == items.len()
-                    && col + 1 < cols
-                    && matches!(item, HomeApp::Builtin(AppId::Calendar));
-                let cell = grid.span(col, index / cols, if wide { 2 } else { 1 }, 1);
-                apps.push((
-                    item.clone(),
-                    cell,
-                    if wide { Span::Wide } else { Span::Square },
-                ));
+            for (app, span, slot, w) in items {
+                let cell = grid.span(slot % cols, slot / cols, w, 1);
+                apps.push((app, cell, span));
             }
         }
         let all_apps = metro::rect(view.x + 10., view.y + view.height - 58., 52., 52.);
@@ -281,6 +303,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             apps,
             groups,
             pitch,
+            selected_page,
             all_apps,
             limit: 0.,
         }
