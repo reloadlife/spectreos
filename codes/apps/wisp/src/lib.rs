@@ -5766,7 +5766,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
 
         // 10. Home Screen & Launcher Overlays
         if self.mode == ShellMode::Home {
-            if self.start_editor.bar.is_some_and(|r| r.contains(pt)) || self.start_editor.from_list {
+            if self.start_editor.control(pt) || self.start_editor.from_list {
                 return (PressContext::None, ActiveGesture::None);
             }
             if self.home_popup != HomePopup::None {
@@ -5993,42 +5993,38 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                     match self.press_ctx {
                         PressContext::HomeBlank if self.style().tiles
                             && !(self.style().grouped_start && self.tile_groups.directory)
-                            && !self.start_editor.bar.is_some_and(|r| r.contains(self.press_origin)) => {
+                            && !self.start_editor.control(self.press_origin) => {
                             if !self.long_press_fired && dist < TOUCH_SLOP {
-                                if now - self.press_time >= 0.4 {
+                                if (now - self.press_time) * 1000. >= bhoo::systems::metro::menu::HOLD_MS {
                                     self.long_press_fired = true;
                                     suppress_child_input = true;
                                     if self.sys.lock_layout {
                                         self.show_toast("Home layout is locked", now);
-                                    } else {
-                                        let layout = self.start_layout(phone, status_h, nav_h);
-                                        let tile = layout.apps.into_iter().find(|(_, r, _)| r.contains(self.press_origin));
-                                        let rect = tile.as_ref().map(|(_, r, _)| *r);
-                                        self.start_editor.select(tile.map(|(app, _, _)| app), rect, false);
+                                    } else if let Some((app, rect, _)) = self.start_editor.hit(self.press_origin) {
+                                        self.start_editor.select(app, rect, false, now);
                                         self.trigger_haptic(services::HapticEffect::Tick);
                                     }
                                 } else {
                                     f.continuous(phone);
                                 }
                             } else if dist >= TOUCH_SLOP && self.start_editor.active
-                                && let Some(selected) = &self.start_editor.selected
-                                && self.start_layout(phone, status_h, nav_h).apps.iter()
-                                    .any(|(app, r, _)| app == selected && r.contains(self.press_origin))
+                                && (self.start_editor.drag.is_some() || self.start_editor.hit(self.press_origin)
+                                    .is_some_and(|(app, _, _)| Some(&app) == self.start_editor.selected.as_ref()))
                             {
                                 self.long_press_fired = true;
-                                self.start_editor.drag = Some(pt);
+                                let view = Rect { y: phone.y + status_h, height: phone.height - status_h - nav_h, ..phone };
+                                self.carry_tile(view, pt, now);
                                 suppress_child_input = true;
                             }
                         }
                         PressContext::DrawerBody { .. } if self.style().app_list && !self.long_press_fired
                             && dist < TOUCH_SLOP && self.pressed_drawer_icon.is_some() => {
-                            if now - self.press_time >= 0.4 {
+                            if (now - self.press_time) * 1000. >= bhoo::systems::metro::menu::HOLD_MS {
                                 if self.sys.lock_layout {
                                     self.show_toast("Home layout is locked", now);
-                                } else if let Some((app, _)) = &self.pressed_drawer_icon {
-                                    self.start_editor.select(Some(app.clone()), Some(Rect {
-                                        x: pt[0], y: pt[1], width: 0., height: 0.
-                                    }), true);
+                                } else if let Some((app, rect, _)) = self.last_drawer_icon_rects.iter()
+                                    .find(|(_, r, _)| r.contains(self.press_origin)) {
+                                    self.start_editor.select(app.clone(), *rect, true, now);
                                 }
                                 self.long_press_fired = true;
                                 self.ime_target = None;
@@ -6826,12 +6822,17 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             let [vx, vy] = self.vel_tracker.velocity(now);
             let active = self.gesture;
             let prev_press_ctx = self.press_ctx;
-            if let Some(point) = self.start_editor.drag.take()
-                && input.released && !input.cancelled && !input.blurred
-                && let Some((app, _, _)) = self.start_layout(phone, status_h, nav_h).apps
-                    .into_iter().find(|(_, r, _)| r.contains(point))
+            if self.start_editor.drag.is_some() {
+                let view = Rect { y: phone.y + status_h, height: phone.height - status_h - nav_h, ..phone };
+                self.drop_tile(view, input.released && !input.cancelled && !input.blurred, now);
+            } else if self.start_editor.active && input.released && !input.cancelled && !input.blurred
+                && !self.long_press_fired && active == ActiveGesture::None
+                && !self.start_editor.control(self.press_origin)
+                && (self.start_editor.from_list || (matches!(prev_press_ctx, PressContext::HomeBlank)
+                    && self.start_editor.hit(self.press_origin).is_none()))
             {
-                self.drop_tile(&app, now);
+                self.start_editor.finish();
+                suppress_child_input = true;
             }
             let was_long_press = self.long_press_fired;
             let pressed_drawer_icon = self.pressed_drawer_icon.take();
@@ -10526,7 +10527,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 self.start_editor.finish();
             }
             let blocked = self.start_editor.from_list || self.start_editor.drag.is_some()
-                || self.start_editor.bar.is_some_and(|r| pointer.is_some_and(|pt| r.contains(pt)));
+                || pointer.is_some_and(|pt| self.start_editor.control(pt));
             f.without_input(blocked, |f| {
                 if self.drawer_anim.value < 1.0 {
                     self.render_metro_home(f, phone, status_h, nav_h, now, ext_alpha);

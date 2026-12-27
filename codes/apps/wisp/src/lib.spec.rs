@@ -3707,11 +3707,22 @@ fn start_editor_holds_drag_resize_unpin_and_pin_from_apps() {
         step(&mut ui, &mut shell, 0.8, Some(dst), false, true, touch);
         step(&mut ui, &mut shell, 0.9, None, false, false, touch);
         assert_eq!(shell.mode, ShellMode::Home);
-        assert_eq!(shell.start_pins()[1].0, first);
-        tap(&mut ui, &mut shell, "Earlier", 1.);
-        assert_eq!(shell.start_pins(), original);
+        if style.profile().grouped_start {
+            assert_eq!(shell.start_pins()[1].0, first);
+        } else {
+            assert_eq!(shell.start_editor.positions(&shell.start_pins())[0][0], 2);
+        }
+        step(&mut ui, &mut shell, 1.9, None, false, false, touch);
+        assert!(!ui.semantics().iter().any(|n| matches!(n.label.as_ref(), "Earlier" | "Later" | "Done")));
+        let bounds = |label: &str| ui.semantics().iter().find(|node| node.enabled && node.label.as_ref()==label)
+            .unwrap_or_else(|| panic!("missing {label}")).bounds;
+        let selected = bounds(shell.home_shortcut_name(&first));
+        for (label,y) in [("Resize",selected.y+selected.height),("Unpin",selected.y)] {
+            let [cx,cy] = center(bounds(label));
+            assert!((cx-selected.x-selected.width).abs()<4. && (cy-y).abs()<4.);
+        }
         tap(&mut ui, &mut shell, "Resize", 2.);
-        assert_eq!(shell.start_pins()[0].1, Span::Wide);
+        assert!(shell.start_pins().contains(&(first.clone(), Span::Wide)));
         tap(&mut ui, &mut shell, "Unpin", 3.);
         assert!(!shell.start_pins().iter().any(|(app, _)| app == &first));
         shell.drawer_open = true;
@@ -3730,4 +3741,64 @@ fn start_editor_holds_drag_resize_unpin_and_pin_from_apps() {
         assert_eq!(shell.home_icons, home);
         assert!(shell.start_editor.layout(!style.profile().grouped_start).is_none());
     }
+}
+
+#[test]
+fn start_edit_matches_libbhoo_motion_and_exits_on_empty_space() {
+    use bhoo::systems::metro::edit;
+    let mut ui = Ui::default();
+    let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+    shell.sys.shell_style = settings::ShellStyle::WindowsPhone;
+    shell.sys.lock_layout = false;
+    let touch = PointerKind::Touch;
+    let bounds = |ui: &Ui, label: &str| ui.semantics().iter()
+        .find(|node| node.label.as_ref()==label && node.enabled).unwrap().bounds;
+    step(&mut ui, &mut shell, 0., None, false, false, touch);
+    let initial = bounds(&ui,"Phone");
+    let neighbor = bounds(&ui,"Messages");
+    let press = Some([initial.x+45.,initial.y+45.]);
+    step(&mut ui, &mut shell, 0.1, press, true, false, touch);
+    step(&mut ui, &mut shell, 0.61, press, false, false, touch);
+    step(&mut ui, &mut shell, 0.7, press, false, true, touch);
+    step(&mut ui, &mut shell, 1.65, None, false, false, touch);
+    assert_eq!(bounds(&ui,"Phone").width,initial.width);
+    let expected = edit::tile_bounds(neighbor,[205.5,415.],1.,false);
+    let actual = bounds(&ui,"Messages");
+    assert!((actual.width-expected.width).abs()<0.1);
+    assert!((actual.x-expected.x).abs()<2.);
+    let blank = Some([200.,730.]);
+    step(&mut ui, &mut shell, 1.7, blank, true, false, touch);
+    step(&mut ui, &mut shell, 1.8, blank, false, true, touch);
+    step(&mut ui, &mut shell, 2.5, None, false, false, touch);
+    assert!(!shell.start_editor.active);
+    assert_eq!(bounds(&ui,"Phone"),initial);
+    assert_eq!(shell.mode, ShellMode::Home);
+}
+
+#[test]
+fn start_insert_dwell_edge_pan_and_cancel_preserve_layout() {
+    let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+    shell.sys.shell_style = settings::ShellStyle::WindowsPhone;
+    shell.home_icons.extend(AppId::ALL.iter().enumerate().map(|(i,a)|(1,i,HomeApp::Builtin(*a))));
+    let mut ui=Ui::default();
+    let touch=PointerKind::Touch;
+    let src=Some([68.,95.]);
+    step(&mut ui,&mut shell,0.,None,false,false,touch);
+    step(&mut ui,&mut shell,0.1,src,true,false,touch);
+    step(&mut ui,&mut shell,0.65,src,false,false,touch);
+    step(&mut ui,&mut shell,1.8,src,false,false,touch);
+    let before=shell.start_pins();
+    let positions=shell.start_editor.positions(&before);
+    let view=Rect{x:0.,y:31.,width:411.,height:768.};
+    let middle=[205.,415.+(39.+392./3.-2.5-415.)*0.9];
+    shell.carry_tile(view,middle,2.);
+    assert!(shell.start_editor.strip.is_none());
+    shell.carry_tile(view,middle,2.7);
+    assert!(shell.start_editor.strip.is_some());
+    shell.carry_tile(view,[205.,792.],3.);
+    shell.carry_tile(view,[205.,792.],3.2);
+    assert!(shell.start_scroll>0.);
+    shell.drop_tile(view,false,3.3);
+    assert_eq!(positions,shell.start_editor.positions(&shell.start_pins()));
+    assert!(shell.start_editor.drag.is_none() && shell.start_editor.strip.is_none());
 }

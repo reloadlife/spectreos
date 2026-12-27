@@ -1,5 +1,5 @@
 use super::*;
-use bhoo::systems::metro::{self, Phone, Span, Symbol, motion, motion::Background, wp8};
+use bhoo::systems::metro::{self, Phone, Span, Symbol, edit, motion, motion::Background, wp8};
 
 const TILE_ID: u64 = LAUNCHER_ID + 30_000;
 
@@ -36,14 +36,11 @@ fn face(app: &HomeApp, clock: ClockReading) -> Option<wp8::TileFace<'static>> {
 
 impl<E: EmbeddedApps> LauncherDemo<E> {
     pub(super) fn start_layout(&self, phone: Rect, status: f32, nav: f32) -> StartLayout {
-        let width = (phone.width - 24.).clamp(0., 620.);
+        let grid = super::metro_edit::grid(phone);
+        let width = grid.width;
         let x = phone.x + (phone.width - width) * 0.5;
         let y = phone.y + status + 8.;
         let bottom = phone.y + phone.height - nav;
-        let grid = wp8::StartGrid {
-            area: metro::rect(x, y, width, (bottom - y).max(0.)),
-            gap: 6.,
-        };
         let pins = self.start_pins();
         if self.style().grouped_start {
             let view = metro::rect(
@@ -54,13 +51,47 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             );
             return self.grouped_layout(view, pins);
         }
+        let positions = self.start_editor.positions(&pins);
         let (apps, spans): (Vec<_>, Vec<_>) = pins.into_iter().unzip();
-        let mut cells = grid.pack(spans.iter().copied());
+        let mut cells: Vec<_> = positions
+            .iter()
+            .zip(&spans)
+            .map(|(&[col, row], &span)| {
+                let mut r = grid.at(col, row, span);
+                r.x += x;
+                r.y += y;
+                r
+            })
+            .collect();
         let end = cells.iter().map(|r| r.y + r.height).fold(y, f32::max);
         let limit = (end + 66. - bottom).max(0.);
         let offset = self.start_scroll.clamp(0., limit);
         for cell in &mut cells {
             cell.y -= offset;
+        }
+        if let Some((preview, half, at)) = &self.start_editor.strip {
+            let t = if self.sys.anim_scale() <= 0.01 {
+                1.
+            } else {
+                edit::OPEN_STRIP.sample(
+                    (((self.last_frame_time - at) * 1000.) as f32
+                        / self.sys.anim_scale()
+                        / edit::INSERT_MS)
+                        .clamp(0., 1.),
+                )
+            };
+            for (index, ((app, cell), &[_, row])) in
+                apps.iter().zip(&mut cells).zip(&positions).enumerate()
+            {
+                let i = self
+                    .start_editor
+                    .layout(false)
+                    .and_then(|pins| pins.iter().position(|(a, _)| a == app))
+                    .unwrap_or(index);
+                if let Some(next) = preview.get(i) {
+                    cell.y += if next[1] > row { *half * t } else { -*half * t };
+                }
+            }
         }
         StartLayout {
             apps: apps
@@ -128,35 +159,16 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         let calendar = HomeApp::Builtin(AppId::Calendar);
         apps.retain(|app| *app != settings && *app != calendar);
 
-        // Lead with a real shortcut. Each group of four small tiles takes
-        // the same space as a square. Let Calendar complete the last row.
-        let small = apps.len().saturating_sub(1) / 4 * 4;
-        let mut spans = vec![Span::Square; apps.len()];
-        if small > 0 {
-            spans[1..=small].fill(Span::Small);
-        }
-        let slot = apps.len().min(5);
-        apps.insert(slot, settings);
-        spans.insert(slot, Span::Square);
-        let blocks = apps.len() - small + small / 4;
+        apps.insert(apps.len().min(5), settings);
         if !self.is_app_hidden(AppId::Calendar) {
             apps.push(calendar);
-            spans.push(if blocks % 2 == 0 {
-                Span::Wide
-            } else {
-                Span::Square
-            });
-        } else if blocks % 2 == 1 {
-            spans[slot] = Span::Wide;
         }
-        let grouped = self.style().grouped_start;
         apps.into_iter()
-            .zip(spans)
-            .map(|(app, span)| {
-                let span = if grouped && app != HomeApp::Builtin(AppId::Calendar) {
-                    Span::Square
+            .map(|app| {
+                let span = if app == HomeApp::Builtin(AppId::Calendar) {
+                    Span::Wide
                 } else {
-                    span
+                    Span::Square
                 };
                 (app, span)
             })
@@ -350,7 +362,15 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                     );
                     f.push_layer(view, opacity);
                 }
-                for (index, (app, rect, span)) in layout.apps.into_iter().enumerate() {
+                let painted = self.start_editor.paint_tiles(
+                    f,
+                    view,
+                    layout.apps,
+                    now,
+                    if animate { self.sys.anim_scale() } else { 0. },
+                );
+                for (index, tile_frame) in painted.into_iter().enumerate() {
+                    let (app, rect, span) = tile_frame.tile;
                     if !visible(rect) {
                         continue;
                     }
@@ -376,13 +396,22 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                         _ => false,
                     };
                     let name = self.home_shortcut_name(&app).to_owned();
-                    let response =
-                        f.target(TILE_ID + 2 + index as u64, rect, &name, true, Role::Button);
+                    let response = f.target(
+                        TILE_ID + 2 + index as u64,
+                        rect,
+                        &name,
+                        !tile_frame.ghost,
+                        Role::Button,
+                    );
                     let angle = turn(rect, selected);
                     if angle >= 1. {
                         continue;
                     }
-                    let pressed = animate && response.pressed && age.is_none();
+                    if tile_frame.alpha < 1. {
+                        f.push_layer(rect, tile_frame.alpha);
+                    }
+                    let pressed =
+                        animate && response.pressed && age.is_none() && !self.start_editor.active;
                     if angle > 0. || pressed {
                         ui.begin_frame(tile_color);
                         if pressed {
@@ -401,7 +430,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                     }
                     f.paint_rect(rect, 0.0, tile_color);
                     ui.begin_frame(tile_color);
-                    if app == HomeApp::Builtin(AppId::Calendar) {
+                    if app == HomeApp::Builtin(AppId::Calendar) && span != Span::Small {
                         ui.text(
                             metro::rect(rect.x + 10., rect.y + 8., rect.width - 20., 42.),
                             &self
@@ -416,7 +445,8 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                     }
                     let tile = face(&app, self.clock);
                     if tile.is_none() {
-                        let area = metro::center(rect, (rect.width * 0.76).min(112.));
+                        let area =
+                            metro::center(rect, (rect.width.min(rect.height) * 0.76).min(112.));
                         if let HomeApp::Builtin(id) = &app {
                             f.paint_image(
                                 area,
@@ -428,8 +458,12 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                             self.paint_home_shortcut(f, area, &app, &palette);
                         }
                     }
-                    tile.unwrap_or(wp8::TileFace::Icon(Symbol::None))
-                        .paint(&mut ui, rect, span, tile_color, &name);
+                    if let (Some(wp8::TileFace::Calendar(day)), Span::Small) = (&tile, span) {
+                        ui.text(rect, &day.to_string(), rect.height * 0.6, metro::WHITE, 1);
+                    } else {
+                        tile.unwrap_or(wp8::TileFace::Icon(Symbol::None))
+                            .paint(&mut ui, rect, span, tile_color, &name);
+                    }
                     let count = self
                         .notifications
                         .iter()
@@ -471,8 +505,23 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                         f.pop_layer();
                         f.pop_transform();
                     }
+                    if tile_frame.shade > 0. {
+                        f.paint_rect(rect, 0., metro::BLACK.opacity(tile_frame.shade));
+                    }
+                    if tile_frame.alpha < 1. {
+                        f.pop_layer();
+                    }
+                    if tile_frame.ghost {
+                        continue;
+                    }
                     if self.start_editor.active && age.is_none() {
-                        self.start_editor.tile(f, &app, rect, response.clicked);
+                        if response.clicked {
+                            if self.start_editor.selected.as_ref() == Some(&app) {
+                                self.start_editor.finish();
+                            } else {
+                                self.start_editor.select(app, rect, false, now);
+                            }
+                        }
                         continue;
                     }
                     if response.clicked && restore.is_none() {

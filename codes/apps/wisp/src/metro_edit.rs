@@ -1,18 +1,66 @@
-//! Start owns its tile order and sizes. Seed from Home until the first edit.
+//! Start editing. libbhoo owns the grid rules and Lumia motion curves.
 use super::*;
-use bhoo::systems::metro::{self, Span};
+use bhoo::systems::metro::{
+    self, Grid, Span,
+    edit::{self, Cell},
+    menu,
+};
 
 type Pins = Vec<(HomeApp, Span)>;
+type Tile = (HomeApp, Rect, Span);
+const ID: u64 = LAUNCHER_ID + 48_000;
+
+pub(super) fn grid(view: Rect) -> Grid {
+    Grid {
+        width: (view.width - 24.).clamp(1., 620.),
+        gap: 5.,
+    }
+}
+
+fn spans(pins: &Pins) -> Vec<Span> {
+    pins.iter().map(|p| p.1).collect()
+}
+
+#[derive(Clone, Copy)]
+enum Change {
+    Resize,
+    Drop,
+    Unpin,
+}
+
+struct Transition {
+    kind: Change,
+    app: HomeApp,
+    start: f64,
+    before: Vec<Tile>,
+}
+
+pub(super) struct Painted {
+    pub tile: Tile,
+    pub alpha: f32,
+    pub shade: f32,
+    pub ghost: bool,
+}
 
 #[derive(Default)]
 pub(super) struct Editor {
     layouts: [Option<Pins>; 2],
+    cells: Vec<Cell>,
     pub active: bool,
     pub selected: Option<HomeApp>,
-    pub bar: Option<Rect>,
-    pub drag: Option<[f32; 2]>,
     pub from_list: bool,
+    pub drag: Option<[f32; 2]>,
     anchor: Option<Rect>,
+    handles: Vec<Rect>,
+    visible: Vec<Tile>,
+    motion: edit::EditMotion,
+    selected_at: f64,
+    transition: Option<Transition>,
+    edge: edit::EdgePan,
+    dwell: Option<([f32; 2], f64)>,
+    pub strip: Option<(Vec<Cell>, f32, f64)>,
+    reduced: bool,
+    scale: f64,
 }
 
 impl Editor {
@@ -20,36 +68,182 @@ impl Editor {
         self.layouts[grouped as usize].as_ref()
     }
 
+    pub fn positions(&self, pins: &Pins) -> Vec<Cell> {
+        if let Some(all) = self.layout(false) {
+            if all.len() == pins.len() {
+                return self.cells.clone();
+            }
+            return pins
+                .iter()
+                .map(|(app, _)| self.cells[all.iter().position(|(a, _)| a == app).unwrap()])
+                .collect();
+        }
+        Grid::pack_cells(spans(pins))
+    }
+
+    pub fn control(&self, pt: [f32; 2]) -> bool {
+        self.handles.iter().any(|r| r.contains(pt))
+    }
+
+    pub fn hit(&self, pt: [f32; 2]) -> Option<Tile> {
+        self.visible
+            .iter()
+            .rev()
+            .find(|(_, r, _)| r.contains(pt))
+            .cloned()
+    }
+
     pub fn finish(&mut self) {
         self.active = false;
         self.selected = None;
-        self.bar = None;
-        self.drag = None;
-        self.anchor = None;
         self.from_list = false;
+        self.anchor = None;
+        self.handles.clear();
+        self.end_drag();
     }
 
-    pub fn select(&mut self, app: Option<HomeApp>, rect: Option<Rect>, list: bool) {
+    fn end_drag(&mut self) {
+        self.drag = None;
+        self.strip = None;
+        self.dwell = None;
+        self.edge = Default::default();
+    }
+
+    pub fn select(&mut self, app: HomeApp, rect: Rect, list: bool, now: f64) {
         self.active = true;
-        self.selected = app;
-        self.anchor = rect;
+        self.selected = Some(app);
+        self.selected_at = now;
+        self.anchor = Some(rect);
         self.from_list = list;
+        self.handles.clear();
     }
 
-    pub fn tile(&mut self, f: &mut Frame<'_>, app: &HomeApp, rect: Rect, clicked: bool) {
-        if clicked {
-            self.select(Some(app.clone()), Some(rect), false);
-        }
-        if self.selected.as_ref() == Some(app) {
-            self.anchor = Some(rect);
-            let mut ui = metro::Phone::<()>::new(metro::BLUE);
-            ui.stroke(rect.inset(2.), metro::WHITE, 4.);
-            f.replay_paint(&ui.commands);
+    fn age(&self, start: f64, now: f64) -> f32 {
+        if self.reduced {
+            1e6
         } else {
-            f.paint_rect(rect, 0., metro::BLACK.opacity(0.37));
+            ((now - start) * 1000. / self.scale.max(0.01)) as f32
         }
     }
 
+    fn transition(&mut self, kind: Change, app: HomeApp, now: f64) {
+        if !self.from_list && !self.reduced {
+            self.transition = Some(Transition {
+                kind,
+                app,
+                start: now,
+                before: self.visible.clone(),
+            });
+        }
+    }
+
+    pub fn paint_tiles(
+        &mut self,
+        f: &mut Frame<'_>,
+        view: Rect,
+        tiles: Vec<Tile>,
+        now: f64,
+        scale: f32,
+    ) -> Vec<Painted> {
+        let editing = self.active && !self.from_list;
+        self.scale = scale as f64;
+        self.reduced = scale <= 0.01;
+        let ms = now * 1000. / self.scale.max(0.01);
+        self.motion.set(editing, ms, self.reduced);
+        let k = self.motion.value(ms);
+        let drift = self.motion.drift(ms);
+        let origin = [view.x + view.width * 0.5, view.y + view.height * 0.5];
+        let selection = edit::selection(self.age(self.selected_at, now));
+        if self.transition.as_ref().is_some_and(|t| {
+            self.age(t.start, now)
+                >= match t.kind {
+                    Change::Drop => edit::DROP_MS,
+                    Change::Resize => edit::RESIZE_MS,
+                    Change::Unpin => edit::UNPIN_HOLD as f32 + edit::CLOSE_MS,
+                }
+        }) {
+            self.transition = None;
+        }
+        if self.motion.active(ms) || (editing && !self.reduced) || self.transition.is_some() {
+            f.continuous(view);
+        }
+        let mut out = Vec::with_capacity(tiles.len() + 1);
+        for (i, (app, base, span)) in tiles.into_iter().enumerate() {
+            let selected = editing && self.selected.as_ref() == Some(&app);
+            let mut r = edit::tile_bounds(base, origin, k, false);
+            let mut alpha = 1.;
+            if selected {
+                let full = edit::tile_bounds(base, origin, k, true);
+                r = lerp_rect(r, full, selection.expansion, selection.expansion);
+                if let Some([x, y]) = self.drag {
+                    r.x = x - r.width * 0.5;
+                    r.y = y - r.height * 0.5;
+                    alpha = edit::CARRY_ALPHA;
+                }
+            } else if drift > 0. {
+                let [dx, dy] = edit::tile_drift(i, self.motion.seconds(ms));
+                let factor = drift * view.width / 450.;
+                r.x += dx * factor;
+                r.y += dy * factor;
+            }
+            if self.drag.is_none()
+                && let Some(t) = &self.transition
+                && let Some((_, old, _)) = t.before.iter().find(|(a, _, _)| a == &app)
+            {
+                let age = self.age(t.start, now);
+                let progress = match t.kind {
+                    Change::Drop => edit::drop_progress(age / edit::DROP_MS, t.app == app),
+                    Change::Resize if t.app == app => 1.,
+                    Change::Resize => edit::resize(age / edit::RESIZE_MS).neighbors,
+                    Change::Unpin => {
+                        edit::close_progress((age - edit::UNPIN_HOLD as f32) / edit::CLOSE_MS)
+                    }
+                };
+                r = lerp_rect(*old, r, progress, progress);
+            }
+            let shade = self.motion.dim(ms)
+                * 0.45
+                * if selected {
+                    1. - selection.brightness
+                } else {
+                    1.
+                };
+            out.push(Painted {
+                tile: (app, r, span),
+                alpha,
+                shade,
+                ghost: false,
+            });
+        }
+        if editing {
+            out.sort_by_key(|t| Some(&t.tile.0) == self.selected.as_ref());
+        }
+        self.visible = out.iter().map(|t| t.tile.clone()).collect();
+        if let Some(t) = &self.transition
+            && let Some((app, r, span)) = t.before.iter().find(|(a, _, _)| a == &t.app)
+        {
+            let age = self.age(t.start, now);
+            let pose = match t.kind {
+                Change::Drop => metro::motion::Pose::fade(0.),
+                Change::Resize => {
+                    metro::motion::Pose::fade(edit::resize(age / edit::RESIZE_MS).previous)
+                }
+                Change::Unpin => edit::unpin(age),
+            };
+            if pose.alpha > 0. {
+                let w = r.width * pose.scale;
+                let h = r.height * pose.scale;
+                let old = metro::rect(r.x + (r.width - w) / 2., r.y + (r.height - h) / 2., w, h);
+                out.push(Painted {
+                    tile: (app.clone(), old, *span),
+                    alpha: pose.alpha,
+                    shade: 0.,
+                    ghost: true,
+                });
+            }
+        }
+        out
+    }
     #[cfg(not(target_arch = "wasm32"))]
     fn path(grouped: bool) -> std::io::Result<std::path::PathBuf> {
         let name = if grouped {
@@ -66,20 +260,35 @@ impl Editor {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load(&mut self) {
         for grouped in [false, true] {
-            self.layouts[grouped as usize] = Self::path(grouped)
+            let loaded = Self::path(grouped)
                 .ok()
                 .and_then(|path| std::fs::read_to_string(path).ok())
                 .and_then(|text| Self::parse(&text, grouped));
+            if let Some((pins, cells)) = loaded {
+                self.layouts[grouped as usize] = Some(pins);
+                if !grouped {
+                    self.cells = cells;
+                }
+            }
         }
     }
 
-    fn parse(text: &str, grouped: bool) -> Option<Pins> {
+    fn parse(text: &str, grouped: bool) -> Option<(Pins, Vec<Cell>)> {
         let mut lines = text.lines();
-        if lines.next()? != "1" {
+        let version = lines.next()?;
+        if version != "1" && (grouped || version != "2") {
             return None;
         }
         let mut pins = Vec::new();
+        let mut cells = Vec::new();
         for line in lines {
+            let (cell, line) = if version == "2" {
+                let (x, line) = line.split_once('\t')?;
+                let (y, line) = line.split_once('\t')?;
+                ([x.parse().ok()?, y.parse().ok()?], line)
+            } else {
+                ([0, 0], line)
+            };
             let (size, shortcut) = line.split_once('\t')?;
             let (kind, id) = shortcut.split_once('\t')?;
             if id.contains('\t') {
@@ -96,15 +305,19 @@ impl Editor {
                     return None;
                 }
                 pins.push((app, span));
+                cells.push(cell);
             }
         }
-        Some(pins)
+        if version == "1" {
+            cells = Grid::pack_cells(spans(&pins));
+        }
+        Grid::valid(&spans(&pins), &cells).then_some((pins, cells))
     }
 
-    fn encode(pins: &Pins) -> String {
+    fn encode(pins: &Pins, cells: Option<&[Cell]>) -> String {
         use std::fmt::Write;
-        let mut text = String::from("1\n");
-        for (app, span) in pins {
+        let mut text = String::from(if cells.is_some() { "2\n" } else { "1\n" });
+        for (i, (app, span)) in pins.iter().enumerate() {
             let size = match span {
                 Span::Small => "small",
                 Span::Wide => "wide",
@@ -117,56 +330,42 @@ impl Editor {
                 }
                 _ => continue,
             };
+            if let Some(cells) = cells {
+                let [x, y] = cells[i];
+                let _ = write!(text, "{x}\t{y}\t");
+            }
             let _ = writeln!(text, "{size}\t{kind}\t{id}");
         }
         text
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn save(grouped: bool, pins: &Pins) -> std::io::Result<()> {
+    fn save(grouped: bool, pins: &Pins, cells: &[Cell]) -> std::io::Result<()> {
         let path = Self::path(grouped)?;
         std::fs::create_dir_all(path.parent().unwrap())?;
         let temp = path.with_extension("new");
-        std::fs::write(&temp, Self::encode(pins))?;
+        std::fs::write(&temp, Self::encode(pins, (!grouped).then_some(cells)))?;
         std::fs::rename(temp, path)
     }
 }
 
-#[derive(Clone, Copy)]
-enum Action {
-    Pin,
-    Unpin,
-    Resize,
-    Earlier,
-    Later,
-    Add,
-    Done,
-}
-
-impl Action {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Pin => "Pin to Start",
-            Self::Unpin => "Unpin",
-            Self::Resize => "Resize",
-            Self::Earlier => "Earlier",
-            Self::Later => "Later",
-            Self::Add => "Add apps",
-            Self::Done => "Done",
-        }
-    }
-}
-
 impl<E: EmbeddedApps> LauncherDemo<E> {
-    fn save_tiles(&mut self, pins: Pins, now: f64) -> bool {
+    fn save_tiles(&mut self, pins: Pins, cells: Vec<Cell>, now: f64) -> bool {
         if self.sys.lock_layout {
             return false;
         }
         let grouped = self.style().grouped_start;
+        if !grouped && !Grid::valid(&spans(&pins), &cells) {
+            self.show_toast("No space for that tile", now);
+            return false;
+        }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.native_compositor && Editor::save(grouped, &pins).is_err() {
+        if self.native_compositor && Editor::save(grouped, &pins, &cells).is_err() {
             self.show_toast("Could not save Start layout", now);
             return false;
+        }
+        if !grouped {
+            self.start_editor.cells = cells;
         }
         self.start_editor.layouts[grouped as usize] = Some(pins);
         true
@@ -194,146 +393,303 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             .unwrap_or_else(|| self.start_pins())
     }
 
-    pub(super) fn drop_tile(&mut self, target: &HomeApp, now: f64) {
+    fn carry_center(&self, view: Rect, point: [f32; 2], now: f64) -> [f32; 2] {
+        let grid = grid(view);
+        let k = self
+            .start_editor
+            .motion
+            .value(now * 1000. / self.start_editor.scale.max(0.01));
+        let inv = 1. / (1. - 0.1 * k);
+        [
+            (point[0] - view.x - view.width / 2.) * inv + grid.width / 2.,
+            (point[1] - view.y - view.height / 2.) * inv + view.height / 2. - 8.
+                + self.start_scroll,
+        ]
+    }
+
+    pub(super) fn carry_tile(&mut self, view: Rect, pt: [f32; 2], now: f64) {
+        self.start_editor.drag = Some(pt);
+        if self.style().grouped_start {
+            return;
+        }
+        let Some((_, mut rect, _)) = self
+            .start_editor
+            .visible
+            .iter()
+            .find(|(a, _, _)| Some(a) == self.start_editor.selected.as_ref())
+            .cloned()
+        else {
+            return;
+        };
+        rect.x = pt[0] - rect.width / 2.;
+        rect.y = pt[1] - rect.height / 2.;
+        let ms = now * 1000.;
+        let pan = self.start_editor.edge.advance(ms, pt[1], rect, view);
+        let old = self.start_scroll;
+        self.start_scroll =
+            (old + pan).clamp(0., self.last_scroll_max[ScrollTarget::Start as usize]);
+        let editor = &mut self.start_editor;
+        let (origin, start) = *editor.dwell.get_or_insert((pt, ms));
+        if (pt[0] - origin[0]).hypot(pt[1] - origin[1]) > edit::STRIP_SLOP
+            || old != self.start_scroll
+        {
+            editor.dwell = Some((pt, ms));
+            editor.strip = None;
+        } else if editor.strip.is_none() && ms - start >= editor.edge.insert_hold(ms) {
+            let pins = self.edit_pins();
+            if let Some(i) = pins
+                .iter()
+                .position(|(a, _)| Some(a) == self.start_editor.selected.as_ref())
+            {
+                let cells = self.start_editor.positions(&pins);
+                let center = self.carry_center(view, pt, now);
+                self.start_editor.strip = grid(view)
+                    .insert_strip(&spans(&pins), &cells, i, center)
+                    .map(|(cells, h)| (cells, h, now));
+            }
+        }
+    }
+
+    pub(super) fn drop_tile(&mut self, view: Rect, commit: bool, now: f64) {
+        let Some(point) = self.start_editor.drag else {
+            return;
+        };
+        let strip = self.start_editor.strip.take();
+        self.start_editor.end_drag();
+        if !commit {
+            return;
+        }
         let mut pins = self.edit_pins();
-        if let Some(src) = pins
+        let Some(i) = pins
             .iter()
             .position(|(a, _)| Some(a) == self.start_editor.selected.as_ref())
-            && let Some(dst) = pins.iter().position(|(a, _)| a == target)
-            && src != dst
-        {
-            let pin = pins.remove(src);
-            pins.insert(dst, pin);
-            self.save_tiles(pins, now);
+        else {
+            return;
+        };
+        let app = pins[i].0.clone();
+        let cells = if self.style().grouped_start {
+            let layout = self.start_layout(view, 0., 0.);
+            let Some((target, _, _)) = layout.apps.iter().find(|(_, r, _)| r.contains(point))
+            else {
+                return;
+            };
+            let Some(j) = pins.iter().position(|(a, _)| a == target) else {
+                return;
+            };
+            let pin = pins.remove(i);
+            pins.insert(j, pin);
+            Vec::new()
+        } else if let Some((cells, _, _)) = strip {
+            cells
+        } else {
+            let cells = self.start_editor.positions(&pins);
+            let [x, y] = self.carry_center(view, point, now);
+            let dest = grid(view).cell(x, y, pins[i].1, pins.len() * 4);
+            Grid::relocate(&spans(&pins), &cells, i, dest)
+        };
+        if self.save_tiles(pins, cells, now) {
+            self.start_editor.transition(Change::Drop, app, now);
+            self.reveal_selected_tile(view, now);
         }
     }
 
     pub(super) fn render_start_editor(&mut self, f: &mut Frame<'_>, view: Rect, now: f64) {
-        use Action::*;
-        let mut pins = self.edit_pins();
-        let selected = self.start_editor.selected.clone();
-        let index = pins.iter().position(|(a, _)| Some(a) == selected.as_ref());
-        let list = self.start_editor.from_list;
-        if let Some([x, y]) = self.start_editor.drag {
-            if let Some(app) = &selected {
-                let r = metro::rect(x - 68., y - 34., 136., 68.);
-                f.paint_rect(r, 0., metro::BLUE.opacity(0.94));
-                f.styled_text(
-                    r.inset(6.),
-                    self.home_shortcut_name(app),
-                    metro::WHITE,
-                    text_style(16., 500, 1),
-                );
-            }
+        self.start_editor.handles.clear();
+        let Some(app) = self.start_editor.selected.clone() else {
+            return;
+        };
+        if self.start_editor.drag.is_some() {
+            f.continuous(view);
             return;
         }
-        let actions: &[Action] = match (index, selected.is_some(), list) {
-            (Some(_), _, true) => &[Unpin, Done],
-            (Some(_), _, false) => &[Earlier, Later, Resize, Unpin, Done],
-            (None, true, _) => &[Pin, Done],
-            _ => &[Add, Done],
-        };
-        let above = self
-            .start_editor
-            .anchor
-            .is_some_and(|r| r.y + r.height / 2. > view.y + view.height / 2.);
-        let y = if above {
-            view.y
-        } else {
-            view.y + view.height - 86.
-        };
-        let bar = metro::rect(view.x, y, view.width, 86.);
-        self.start_editor.bar = Some(bar);
-        f.paint_rect(bar, 0., metro::SURFACE);
-        f.paint_rect(metro::rect(bar.x, bar.y, bar.width, 3.), 0., metro::BLUE);
-        let title = selected
-            .as_ref()
-            .map(|app| self.home_shortcut_name(app))
-            .unwrap_or(if self.drawer_open {
-                "Choose an app to pin"
-            } else {
-                "Edit Start · select a tile"
-            });
-        f.styled_text(
-            metro::rect(bar.x + 14., y + 5., bar.width - 28., 30.),
-            title,
-            metro::WHITE,
-            text_style(18., 300, 0),
-        );
-        let width = bar.width / actions.len() as f32;
-        for (i, &action) in actions.iter().enumerate() {
-            let rect = metro::rect(bar.x + i as f32 * width, y + 35., width, 51.);
-            let enabled = match action {
-                Earlier => index != Some(0),
-                Later => index.is_some_and(|n| n + 1 < pins.len()),
-                _ => true,
+        let mut pins = self.edit_pins();
+        let index = pins.iter().position(|(a, _)| a == &app);
+        let grouped = self.style().grouped_start;
+        let list = self.start_editor.from_list;
+        let age = self.start_editor.age(self.start_editor.selected_at, now);
+        let mut action = None;
+        if list || index.is_none() {
+            let Some(anchor) = self.start_editor.anchor else {
+                return;
             };
-            let resp = f.target(
-                LAUNCHER_ID + 48_000 + action as u64,
-                rect,
-                action.label(),
-                enabled,
-                Role::Button,
-            );
-            if resp.pressed || matches!(action, Done) {
-                f.paint_rect(rect, 0., metro::BLUE);
+            let choices = if index.is_some() {
+                vec![
+                    ("Resize", Action::Resize),
+                    ("Unpin from Start", Action::Unpin),
+                ]
+            } else {
+                vec![("Pin to Start", Action::Pin)]
+            };
+            let layout = menu::Layout::anchored(view, anchor, choices.len());
+            let mut ui = metro::Phone::new(metro::BLUE);
+            let progress = emphasized_decelerate((age / 200.).min(1.));
+            if progress < 1. {
+                f.continuous(view);
             }
-            f.styled_text(
-                rect,
-                action.label(),
-                if enabled { metro::WHITE } else { metro::MUTED },
-                text_style(15., 400, 1),
-            );
-            if !enabled || !resp.clicked {
-                continue;
+            ui.context_menu(view, layout, progress, !self.sys.dark_theme, choices);
+            f.replay_paint(&ui.commands);
+            self.start_editor.handles.push(layout.bounds);
+            for target in ui.targets {
+                if f.target(
+                    ID + target.action as u64,
+                    target.bounds,
+                    &target.label,
+                    true,
+                    Role::Button,
+                )
+                .clicked
+                {
+                    action = Some(target.action);
+                }
             }
-            match action {
-                Done => self.start_editor.finish(),
-                Add => {
-                    self.start_editor.finish();
-                    self.drawer_open = true;
-                    self.drawer_anim.set(1., now, 0.32, 0.22);
-                    self.show_toast("Hold an app to pin it to Start", now);
+        } else if let Some((_, r, span)) =
+            self.start_editor.visible.iter().find(|(a, _, _)| a == &app)
+        {
+            if r.intersect(view).height == 0. || r.intersect(view).width == 0. {
+                return;
+            }
+            let pose = edit::selection(age).handle;
+            for (cmd, label, y) in [
+                (Action::Unpin, "Unpin", r.y),
+                (Action::Resize, "Resize", r.y + r.height),
+            ] {
+                let x = (r.x + r.width).clamp(view.x + 16., view.x + view.width.max(32.) - 16.);
+                if y < view.y || y > view.y + view.height {
+                    continue;
                 }
-                Pin => {
-                    pins.push((selected.unwrap(), Span::Square));
-                    if self.save_tiles(pins, now) {
-                        self.reveal_selected_tile(view, now);
-                        self.start_editor.finish();
-                        self.drawer_open = false;
-                        self.drawer_search.clear();
-                        self.drawer_anim.set(0., now, 0.26, 0.20);
-                        self.show_toast("Pinned to Start", now);
-                    }
+                let y = y.clamp(view.y + 16., view.y + view.height.max(32.) - 16.);
+                let hit = metro::rect(x - 21., y - 21., 42., 42.);
+                self.start_editor.handles.push(hit);
+                let response = f.target(ID + cmd as u64, hit, label, true, Role::Button);
+                if response.clicked {
+                    action = Some(cmd);
                 }
-                Unpin => {
-                    pins.remove(index.unwrap());
-                    self.save_tiles(pins, now);
-                    self.start_editor.finish();
+                let paper = if response.pressed {
+                    metro::BLUE
+                } else {
+                    metro::BLACK
+                };
+                let ink = metro::WHITE.opacity(pose.alpha);
+                let size = 32. * pose.scale;
+                let circle = metro::center(hit, size);
+                f.paint_rect(circle, size * 0.5, paper.opacity(pose.alpha));
+                let mut ui = metro::Phone::<()>::new(ink);
+                ui.commands.push(DrawCommand::Outline {
+                    bounds: circle,
+                    radius: size * 0.5,
+                    width: 2.,
+                    color: ink,
+                });
+                let mut line = |a: f32, b: f32, c: f32, d: f32| {
+                    ui.line(
+                        [x + a * pose.scale, y + b * pose.scale],
+                        [x + c * pose.scale, y + d * pose.scale],
+                        2.,
+                        ink,
+                    )
+                };
+                if matches!(cmd, Action::Unpin) {
+                    // Crossed pushpin.
+                    line(-7., 7., 3., -3.);
+                    line(0., -7., 7., 0.);
+                    line(-5., -3., 3., 5.);
+                    line(-1., -5., -4., -2.);
+                    line(5., 1., 2., 4.);
+                    line(-7., -7., 7., 7.);
+                } else {
+                    let s = if *span == Span::Wide { -1. } else { 1. };
+                    line(-5. * s, -5. * s, 5. * s, 5. * s);
+                    line(5. * s, 5. * s, -2. * s, 5. * s);
+                    line(5. * s, 5. * s, 5. * s, -2. * s);
                 }
-                Earlier | Later | Resize => {
-                    let i = index.unwrap();
-                    match action {
-                        Earlier => pins.swap(i, i - 1),
-                        Later => pins.swap(i, i + 1),
-                        _ => {
-                            pins[i].1 = match pins[i].1 {
-                                Span::Small => Span::Square,
-                                Span::Square => Span::Wide,
-                                _ if self.style().grouped_start => Span::Square,
-                                _ => Span::Small,
+                f.replay_paint(&ui.commands);
+            }
+        }
+        let Some(action) = action else { return };
+        let mut cells = if grouped {
+            vec![]
+        } else {
+            self.start_editor.positions(&pins)
+        };
+        match action {
+            Action::Pin => {
+                if !grouped {
+                    let mut trial = spans(&pins);
+                    trial.push(Span::Square);
+                    cells.push([0, 0]);
+                    'slot: for y in 0..=pins.len() * 4 {
+                        for x in 0..=4 {
+                            cells[pins.len()] = [x, y];
+                            if Grid::valid(&trial, &cells) {
+                                break 'slot;
                             }
                         }
                     }
-                    if self.save_tiles(pins, now) {
-                        self.reveal_selected_tile(view, now);
+                }
+                pins.push((app.clone(), Span::Square));
+            }
+            Action::Unpin => {
+                let i = index.unwrap();
+                let (_, span) = pins.remove(i);
+                if !grouped {
+                    let [_, row] = cells.remove(i);
+                    let sizes = spans(&pins);
+                    Grid::close_strip(&sizes, &mut cells, row, span.cells().1);
+                    if !Grid::valid(&sizes, &cells) {
+                        cells = Grid::pack_cells(sizes);
                     }
                 }
             }
-            f.continuous(view);
-            break;
+            Action::Resize => {
+                let i = index.unwrap();
+                pins[i].1 = match pins[i].1 {
+                    Span::Small => Span::Square,
+                    Span::Square => Span::Wide,
+                    _ if grouped => Span::Square,
+                    _ => Span::Small,
+                };
+                if !grouped {
+                    cells = Grid::resized(&spans(&pins), &cells, i);
+                }
+            }
         }
+        if !self.save_tiles(pins, cells, now) {
+            return;
+        }
+        match action {
+            Action::Pin => {
+                self.reveal_selected_tile(view, now);
+                self.start_editor.finish();
+                self.drawer_open = false;
+                self.drawer_search.clear();
+                self.drawer_anim.set(0., now, 0.26, 0.2);
+            }
+            Action::Unpin => {
+                self.start_editor.transition(Change::Unpin, app, now);
+                self.start_editor.selected = None;
+                self.start_editor.handles.clear();
+                if list || self.start_pins().is_empty() {
+                    self.start_editor.finish();
+                }
+            }
+            Action::Resize => {
+                self.start_editor.transition(Change::Resize, app, now);
+                if list {
+                    self.start_editor.finish();
+                } else {
+                    self.reveal_selected_tile(view, now);
+                }
+            }
+        }
+        f.continuous(view);
     }
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Pin,
+    Unpin,
+    Resize,
 }
 
 #[cfg(test)]
@@ -348,10 +704,24 @@ mod tests {
             ),
             (HomeApp::Builtin(AppId::Clock), Span::Small),
         ];
-        let encoded = Editor::encode(&pins);
-        assert_eq!(Editor::parse(&encoded, false), Some(pins));
-        assert_eq!(Editor::parse("1\n", true), Some(vec![]));
-        assert!(Editor::parse(&encoded, true).is_none());
+        let cells = vec![[2, 1], [0, 4]];
+        let encoded = Editor::encode(&pins, Some(&cells));
+        assert_eq!(Editor::parse(&encoded, false), Some((pins.clone(), cells)));
+        let old = Editor::encode(&pins, None);
+        assert_eq!(
+            Editor::parse(&old, false),
+            Some((pins.clone(), Grid::pack_cells(spans(&pins))))
+        );
+        assert_eq!(Editor::parse("1\n", true), Some((vec![], vec![])));
+        assert!(Editor::parse(&old, true).is_none());
         assert!(Editor::parse("1\nwide\tdesktop\ta\nwide\tdesktop\ta\n", true).is_none());
+        assert!(Editor::parse("2\n4\t0\twide\tdesktop\ta\n", false).is_none());
+        assert!(
+            Editor::parse(
+                "2\n0\t0\twide\tdesktop\ta\n1\t1\tsmall\tdesktop\tb\n",
+                false
+            )
+            .is_none()
+        );
     }
 }
