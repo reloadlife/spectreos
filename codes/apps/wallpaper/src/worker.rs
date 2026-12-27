@@ -9,7 +9,7 @@
 
 use crate::catalog::{merge_live_wallpapers, rasterize_preset_rgba, wallpaper_item};
 use crate::model::{
-    ActiveTargetSnapshot, CropSpec, DestinationChoice, LivePresetKind, LiveWallpaperEntry,
+    ActiveTargetSnapshot, CropSpec, DestinationChoice, GalleryPhoto, LivePresetKind, LiveWallpaperEntry,
     StylePrefs, WorkerEvent,
 };
 use bhoo::monet::WallpaperColors;
@@ -121,14 +121,7 @@ fn convert_live_info(info: LiveWallpaperInfo) -> LiveWallpaperEntry {
 /// Decode a local image file into a bounded RGBA8 `bhoo::Image` (<= 2560px) and extract
 /// AOSP 13 Monet `WallpaperColors`.
 pub fn decode_image_bounded(path: &Path, max_edge: u32) -> io::Result<(Image, WallpaperColors)> {
-    let mut reader = ImageReader::open(path)?.with_guessed_format()?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(12000);
-    limits.max_image_height = Some(12000);
-    limits.max_alloc = Some(128 * 1024 * 1024);
-    reader.limits(limits);
-
-    let decoded = reader.decode().map_err(io::Error::other)?;
+    let decoded = read_bounded(path)?;
     let max_edge = max_edge.clamp(64, Image::MAX_DIMENSION);
     let rgba_img = if decoded.width().max(decoded.height()) > max_edge {
         decoded
@@ -144,6 +137,47 @@ pub fn decode_image_bounded(path: &Path, max_edge: u32) -> io::Result<(Image, Wa
     let img = Image::rgba(w, h, raw)
         .ok_or_else(|| io::Error::other("Decoded image exceeded bhoo RGBA limits"))?;
     Ok((img, colors))
+}
+
+fn read_bounded(path: &Path) -> io::Result<DynamicImage> {
+    let mut reader = ImageReader::open(path)?.with_guessed_format()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(12000);
+    limits.max_image_height = Some(12000);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    reader.limits(limits);
+    reader.decode().map_err(io::Error::other)
+}
+
+// Only auto-preview the dedicated collection. Other photos stay behind Browse.
+fn gallery_paths(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
+    let mut paths: Vec<_> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()))
+        .map(|entry| entry.path())
+        .filter(|path| {
+            let ext = path.extension().and_then(|s| s.to_str()).unwrap_or_default();
+            path.file_name().is_some_and(|s| !s.as_encoded_bytes().starts_with(b"."))
+                && matches!(ext.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png" | "webp")
+        })
+        .collect();
+    paths.sort_unstable();
+    paths.truncate(36);
+    // The worker pops the next path in alphabetical order.
+    paths.reverse();
+    paths
+}
+
+fn thumbnail(path: &Path) -> Option<GalleryPhoto> {
+    let name = path.file_stem()?.to_str()?.to_owned();
+    let path_str = path.to_str()?.to_owned();
+    let rgba = read_bounded(path).ok()?.thumbnail(384, 384).into_rgba8();
+    Some(GalleryPhoto {
+        name,
+        path: path_str,
+        image: Image::rgba(rgba.width(), rgba.height(), rgba.into_raw())?,
+    })
 }
 
 fn target_to_snapshot(target: &WallpaperTarget) -> ActiveTargetSnapshot {
@@ -235,7 +269,44 @@ fn worker_loop(rx: Receiver<WorkerCommand>, tx: Sender<WorkerEvent>) {
     let mut last_settings_mtime = file_mtime(settings_path.as_deref());
     let mut last_state_mtime = file_mtime(state_path.as_deref());
 
-    while let Ok(cmd) = rx.recv() {
+    let folder = std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Pictures/Wallpapers"));
+    let mut last_gallery_mtime = None;
+    let mut pending = Vec::<PathBuf>::new();
+    let mut photos = Vec::new();
+
+    loop {
+        // Decode one thumbnail at a time between commands so taps take priority.
+        let cmd = if pending.is_empty() {
+            let Ok(cmd) = rx.recv() else { break };
+            cmd
+        } else {
+            match rx.try_recv() {
+                Ok(cmd) => cmd,
+                Err(mpsc::TryRecvError::Disconnected) => break,
+                Err(mpsc::TryRecvError::Empty) => {
+                    let mut publish = false;
+                    if let Some(photo) = pending.pop().and_then(|path| thumbnail(&path)) {
+                        photos.push(photo);
+                        publish = photos.len() == 4;
+                    }
+                    if pending.is_empty() || publish {
+                        let _ = tx.send(WorkerEvent::GalleryLoaded(photos.clone()));
+                    }
+                    continue;
+                }
+            }
+        };
+        if matches!(cmd, WorkerCommand::InitialLoad | WorkerCommand::PollExternal) {
+            let mtime = file_mtime(folder.as_deref());
+            if mtime != last_gallery_mtime {
+                last_gallery_mtime = mtime;
+                photos.clear();
+                pending = folder.as_deref().map(gallery_paths).unwrap_or_default();
+                if pending.is_empty() {
+                    let _ = tx.send(WorkerEvent::GalleryLoaded(Vec::new()));
+                }
+            }
+        }
         match cmd {
             WorkerCommand::InitialLoad => {
                 let state = WallpaperClient::get_state();
@@ -452,6 +523,43 @@ fn worker_loop(rx: Receiver<WorkerCommand>, tx: Sender<WorkerEvent>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_preview_tracks_wisp_without_overwriting_shell_settings() {
+        use bhoo::systems::metro::motion::Background;
+        for (style, mode, expected) in [
+            ("windows-phone", "tiles", Some(Background::Tiles)),
+            ("windows-8", "full", Some(Background::FullScreen)),
+            ("windows-phone", "accent", Some(Background::Accent)),
+            ("android", "full", None),
+        ] {
+            let mut sys =
+                SystemPreferences::parse(&format!("shell_style={style}\nstart_background={mode}\n"));
+            let prefs = StylePrefs::from_system_prefs(&sys);
+            assert_eq!(prefs.start_preview.map(|s| s.background), expected);
+            prefs.apply_to_system_prefs(&mut sys);
+            assert_eq!(sys.extra["shell_style"], style);
+            assert_eq!(sys.extra["start_background"], mode);
+        }
+    }
+
+    #[test]
+    fn gallery_filters_and_downsizes_without_loading_invalid_files() {
+        let dir = std::env::temp_dir().join(format!("gallery-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let image = image::RgbImage::new(500, 1000);
+        image.save(dir.join("Alpine.PNG")).unwrap();
+        fs::write(dir.join(".hidden.jpg"), b"").unwrap();
+        fs::write(dir.join("broken.jpg"), b"").unwrap();
+        fs::write(dir.join("notes.txt"), b"").unwrap();
+        let mut paths = gallery_paths(&dir);
+        assert_eq!(paths.len(), 2);
+        let photo = thumbnail(&paths.pop().unwrap()).unwrap();
+        assert_eq!(photo.name, "Alpine");
+        assert_eq!((photo.image.width(), photo.image.height()), (192, 384));
+        assert!(thumbnail(&paths.pop().unwrap()).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn decode_image_bounded_resizes_and_extracts_monet_seeds() {

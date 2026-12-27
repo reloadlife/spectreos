@@ -350,10 +350,18 @@ pub enum ActiveTargetSnapshot {
     Original,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StartPreview {
+    pub grouped: bool,
+    pub background: bhoo::systems::metro::motion::Background,
+}
+
 /// WASM-safe copy of SpectreOS style & appearance preferences synchronized with
 /// `~/.config/wisp/settings.conf`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StylePrefs {
+    /// Read-only preview hint. Wisp owns these settings.
+    pub start_preview: Option<StartPreview>,
     pub dark_theme: bool,
     pub accent_idx: usize,
     pub accent_rgb: Option<[u8; 3]>,
@@ -372,6 +380,7 @@ pub struct StylePrefs {
 impl Default for StylePrefs {
     fn default() -> Self {
         Self {
+            start_preview: None,
             dark_theme: true,
             accent_idx: 0,
             accent_rgb: None,
@@ -413,6 +422,20 @@ impl StylePrefs {
     #[cfg(feature = "wayland")]
     pub fn from_system_prefs(sys: &spectre_sdk::SystemPreferences) -> Self {
         Self {
+            start_preview: match sys.extra.get("shell_style").map(String::as_str) {
+                Some(style @ ("windows-phone" | "windows-8")) => {
+                    use bhoo::systems::metro::motion::Background;
+                    Some(StartPreview {
+                        grouped: style == "windows-8",
+                        background: match sys.extra.get("start_background").map(String::as_str) {
+                            Some("tiles") => Background::Tiles,
+                            Some("accent") => Background::Accent,
+                            _ => Background::FullScreen,
+                        },
+                    })
+                }
+                _ => None,
+            },
             dark_theme: sys.theme == spectre_sdk::ThemeMode::Dark,
             accent_idx: sys.accent_idx.min(3),
             accent_rgb: sys.accent_rgb,
@@ -483,9 +506,18 @@ pub enum WallpaperAction {
     SavePrefs(StylePrefs),
 }
 
+/// A small browsing image. Preview and Apply always load the original path.
+#[derive(Clone, Debug)]
+pub struct GalleryPhoto {
+    pub name: String,
+    pub path: String,
+    pub image: Image,
+}
+
 /// Asynchronous events delivered from the native background worker back into `WallpaperApp`.
 #[derive(Clone, Debug)]
 pub enum WorkerEvent {
+    GalleryLoaded(Vec<GalleryPhoto>),
     InitialStateLoaded {
         home: ActiveTargetSnapshot,
         lock: ActiveTargetSnapshot,

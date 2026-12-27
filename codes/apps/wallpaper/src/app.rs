@@ -7,7 +7,7 @@ use crate::catalog::{
 use crate::live_art::{LiveArtState, paint_live_wallpaper};
 use crate::model::{
     AOSP_PICKER_STYLES, ActiveTargetSnapshot, CategoryId, ColorTab, CropSpec, DestinationChoice,
-    FONT_STYLES, GRIDS, ICON_SHAPES, ICON_STYLES, LiveWallpaperEntry, SHORTCUTS, StyleKind,
+    FONT_STYLES, GRIDS, GalleryPhoto, ICON_SHAPES, ICON_STYLES, LiveWallpaperEntry, SHORTCUTS, StyleKind,
     StylePrefs, WallpaperAction, WallpaperPage, WallpaperSource, WorkerEvent, customize_font,
     monet_style_label, shortcut_system_icon,
 };
@@ -171,6 +171,8 @@ pub struct WallpaperApp {
     theme_anim_start: f64,
     theme_animating: bool,
 
+    gallery: Vec<GalleryPhoto>,
+
     // Scroll offsets
     hub_scroll: f32,
     cats_scroll: f32,
@@ -238,6 +240,7 @@ impl WallpaperApp {
             theme_current: initial_theme,
             theme_anim_start: 0.0,
             theme_animating: false,
+            gallery: Vec::new(),
             hub_scroll: 0.0,
             cats_scroll: 0.0,
             grid_scroll: 0.0,
@@ -439,6 +442,7 @@ impl WallpaperApp {
     /// Apply an asynchronous event emitted by the native background worker.
     pub fn apply_event(&mut self, event: WorkerEvent, now: f64) {
         match event {
+            WorkerEvent::GalleryLoaded(photos) => self.gallery = photos,
             WorkerEvent::InitialStateLoaded {
                 home,
                 lock,
@@ -1062,9 +1066,9 @@ impl WallpaperApp {
             f.continuous(bounds);
         }
 
-        // Collapsing large top app bar (136dp -> 56dp over first 80dp of scroll)
-        let collapse = (self.hub_scroll / 80.0).clamp(0.0, 1.0);
-        let header_h = 136.0 - 80.0 * collapse;
+        // Collapsing large top app bar (88dp -> 56dp over first 32dp of scroll)
+        let collapse = (self.hub_scroll / 32.0).clamp(0.0, 1.0);
+        let header_h = 88.0 - 32.0 * collapse;
         let header_rect = Rect {
             height: header_h,
             ..bounds
@@ -1085,7 +1089,10 @@ impl WallpaperApp {
         let swatch_gap = 10.0;
         let tile_w = ((inner_w - swatch_gap * 3.0) / 4.0).max(56.0);
         let tile_h = tile_w.clamp(68.0, 86.0);
-        let content_h = 8.0 + card_h + 18.0 + 62.0 + tile_h + 10.0 + 28.0 + 132.0 + 5.0 * 74.0 + 28.0;
+        let quick_w = (inner_w - 3.0 * 8.0) / 4.0;
+        let quick_h = (quick_w * 1.45).min(150.0);
+        let gallery_h = if self.gallery.is_empty() { 0.0 } else { 64.0 + quick_h };
+        let content_h = gallery_h + 8.0 + card_h + 18.0 + 62.0 + tile_h + 10.0 + 28.0 + 132.0 + 5.0 * 74.0 + 28.0;
         let max_scroll = (content_h - scroll_viewport.height).max(0.0);
         self.hub_scroll = self.hub_scroll.clamp(0.0, max_scroll);
         f.scroll_viewport(id(1), scroll_viewport, &mut self.hub_scroll, max_scroll);
@@ -1157,7 +1164,8 @@ impl WallpaperApp {
                     true,
                     Role::Button,
                 );
-                f.state_layer(change_resp, 22.0, theme.primary);
+                f.paint_rect(change_rect, 22.0, theme.primary);
+                f.state_layer(change_resp, 22.0, theme.on_primary);
                 let icon_sz = 20.0;
                 let label_style = self.text_style(14.5, 600, 0);
                 let tw = f.text_width("Change wallpaper", label_style);
@@ -1171,7 +1179,7 @@ impl WallpaperApp {
                         height: icon_sz,
                     },
                     MaterialIcon::Image,
-                    theme.primary,
+                    theme.on_primary,
                 );
                 f.styled_text(
                     Rect {
@@ -1181,7 +1189,7 @@ impl WallpaperApp {
                         height: change_rect.height,
                     },
                     "Change wallpaper",
-                    theme.primary,
+                    theme.on_primary,
                     label_style,
                 );
                 if change_resp.clicked {
@@ -1190,6 +1198,35 @@ impl WallpaperApp {
                 }
 
                 y += card_h + 18.0;
+
+                if !self.gallery.is_empty() {
+                    let header = Rect { x: card_rect.x, y, width: inner_w, height: 44.0 };
+                    let all = f.target(id(15), header, "View all wallpapers", true, Role::Button);
+                    f.styled_text(header, "Your wallpapers", theme.text, self.text_style(18.0, 600, 0));
+                    f.styled_text(header, "View all", theme.primary, self.text_style(14.0, 600, 2));
+                    f.state_layer(all, 12.0, theme.primary);
+                    if all.clicked {
+                        self.cats_scroll = 0.0;
+                        self.push_page(WallpaperPage::Categories, now, reduced);
+                    }
+                    for i in 0..self.gallery.len().min(4) {
+                        let tile = Rect {
+                            x: header.x + i as f32 * (quick_w + 8.0),
+                            y: y + 44.0,
+                            width: quick_w,
+                            height: quick_h,
+                        };
+                        if self.photo_tile(f, id(1000 + i as u64), tile, i, theme) {
+                            action = self.begin_loading_photo(
+                                self.gallery[i].path.clone(),
+                                tile,
+                                now,
+                                reduced,
+                            );
+                        }
+                    }
+                    y += gallery_h;
+                }
 
                 // 2. Segmented color tabs: "Wallpaper colors" <-> "Basic colors"
                 let seg_gap = 8.0;
@@ -1458,7 +1495,7 @@ impl WallpaperApp {
         let bar_bg = theme.background.mix(theme.surface_high, collapse * 0.85);
         f.paint_rect(header_rect, 0.0, bar_bg);
         let title_x = bounds.x + 24.0 - 4.0 * collapse;
-        let title_y = bounds.y + 82.0 - 68.0 * collapse;
+        let title_y = bounds.y + 30.0 - 16.0 * collapse;
         let title_scale = 1.0 - 0.375 * collapse; // 32sp -> 20sp GPU-scaled smoothly
         f.push_transform([title_x, title_y], [0.0, 0.0], [title_scale, title_scale], 0.0);
         f.styled_text(
@@ -1524,8 +1561,22 @@ impl WallpaperApp {
     }
 
     // =========================================================================
-    // Page 2: Categories ("Wallpaper" — matches 10-wallpaper-change-wallpaper.png)
+    // Page 2: Built-in collections and local photos
     // =========================================================================
+
+    fn photo_tile(&self, f: &mut Frame<'_>, id: u64, tile: Rect, index: usize, theme: Theme) -> bool {
+        let photo = &self.gallery[index];
+        let resp = f.target(id, tile, &photo.name, true, Role::Button);
+        f.paint_image(tile, &photo.image, ImageFit::Cover, 14.0);
+        if [&self.home_wallpaper, &self.lock_wallpaper]
+            .iter()
+            .any(|source| matches!(source, WallpaperSource::Photo { path, .. } if path == &photo.path))
+        {
+            paint_active_check_badge(f, tile, theme);
+        }
+        f.state_layer(resp, 14.0, theme.primary);
+        resp.clicked
+    }
 
     fn paint_categories(
         &mut self,
@@ -1538,79 +1589,48 @@ impl WallpaperApp {
         let reduced = self.is_reduced(f.reduced_motion());
         let id = |offset: u64| ID_CATS ^ id_salt ^ offset;
 
-        if !reduced {
-            self.hub_live_state.step(now, reduced);
-            f.continuous(bounds);
-        }
-
-        let content = self.paint_subpage_top_bar(f, id(1), bounds, "Wallpaper", theme, now);
-        let max_scroll = (640.0 - content.height).max(0.0);
+        let content = self.paint_subpage_top_bar(f, id(1), bounds, "Wallpapers", theme, now);
+        let left = content.x + 16.0;
+        let gap = 10.0;
+        let width = (content.width - 32.0).max(160.0);
+        let tile_w = (width - 2.0 * gap) / 3.0;
+        let tile_h = (tile_w * 0.88).clamp(64.0, 130.0);
+        let cols = ((width + gap) / 100.0).floor().clamp(2.0, 6.0) as usize;
+        let photo_w = (width + gap) / cols as f32 - gap;
+        let photo_h = photo_w * 1.62;
+        let grid_y = 16.0 + tile_h + 40.0 + 56.0;
+        let grid_h = if self.gallery.is_empty() {
+            160.0
+        } else {
+            self.gallery.len().div_ceil(cols) as f32 * (photo_h + gap)
+        };
+        let max_scroll = (grid_y + grid_h + 24.0 - content.height).max(0.0);
         self.cats_scroll = self.cats_scroll.clamp(0.0, max_scroll);
         f.scroll_viewport(id(2), content, &mut self.cats_scroll, max_scroll);
         let (stretch_scale, stretch_sign) = f.scroll_stretch(id(2));
-
         let accent = self.active_seed_color();
-
+        let mut action = WallpaperAction::None;
         f.within(content, |f| {
             f.with_edge_stretch(content, false, stretch_scale, stretch_sign, |f| {
-                let pad = 20.0;
-                let inner_w = (content.width - pad * 2.0).max(180.0);
-                let mut y = content.y + 18.0 - self.cats_scroll;
-
-                // Full-width stadium/pill hero card: "My photos"
-                let hero_h = 152.0;
-                let hero = Rect {
-                    x: content.x + pad,
-                    y,
-                    width: inner_w,
-                    height: hero_h,
-                };
-                let hero_resp = f.target(id(10), hero, "My photos", true, Role::Button);
-                f.paint_rect(hero, hero_h * 0.5, theme.surface_low);
-                paint_my_photos_hero_art(f, hero, theme);
-                f.state_layer(hero_resp, hero_h * 0.5, theme.primary);
-                f.styled_text(
-                    Rect {
-                        x: hero.x,
-                        y: hero.y + hero_h + 8.0,
-                        width: hero.width,
-                        height: 24.0,
-                    },
-                    "My photos",
-                    theme.text,
-                    self.text_style(15.0, 500, 1),
-                );
-                if hero_resp.clicked {
-                    self.ensure_files_browser_picker();
-                    self.push_page(WallpaperPage::MyPhotos, now, reduced);
-                }
-                y += hero_h + 44.0;
-
-                // Category cards (2 columns)
-                let col_gap = 14.0;
-                let tile_w = ((inner_w - col_gap) * 0.5).max(110.0);
-                let tile_h = tile_w.clamp(124.0, 160.0);
+                let top = content.y - self.cats_scroll;
                 let cats = [
-                    (CategoryId::OnDevice, "On-device wallpapers", "12 curated designs"),
-                    (CategoryId::SolidColors, "Solid colors", "12 Material You tones"),
-                    (
-                        CategoryId::LiveWallpapers,
-                        "Live wallpapers",
-                        "Interactive & VSync",
-                    ),
+                    (CategoryId::OnDevice, "On-device wallpapers", "Designs"),
+                    (CategoryId::SolidColors, "Solid colors", "Colors"),
+                    (CategoryId::LiveWallpapers, "Live wallpapers", "Live"),
                 ];
-
-                for (i, (cat, title, subtitle)) in cats.into_iter().enumerate() {
-                    let col = i % 2;
-                    let row = i / 2;
+                for (i, (cat, title, caption)) in cats.into_iter().enumerate() {
                     let tile = Rect {
-                        x: content.x + pad + col as f32 * (tile_w + col_gap),
-                        y: y + row as f32 * (tile_h + 54.0),
+                        x: left + i as f32 * (tile_w + gap),
+                        y: top + 16.0,
                         width: tile_w,
                         height: tile_h,
                     };
-                    let resp = f.target(id(20 + i as u64), tile, title, true, Role::Button);
-                    match cat {
+                    if tile.y + tile_h + 32.0 < content.y {
+                        continue;
+                    }
+                    let card = Rect { height: tile_h + 32.0, ..tile };
+                    let resp = f.target(id(20 + i as u64), card, title, true, Role::Button);
+                    f.within(tile, |f| match cat {
                         CategoryId::OnDevice => {
                             paint_preset_wallpaper(f, tile, 8, [0.0, 0.0], 1.0);
                         }
@@ -1634,12 +1654,7 @@ impl WallpaperApp {
                                 solid_color_for_preset(6).unwrap_or(theme.tertiary_container),
                             );
                             f.paint_rect(
-                                Rect {
-                                    x: tile.x + hw,
-                                    y: tile.y + hh,
-                                    width: hw,
-                                    height: hh,
-                                },
+                                Rect { x: tile.x + hw, y: tile.y + hh, width: hw, height: hh },
                                 0.0,
                                 solid_color_for_preset(12).unwrap_or(theme.primary_container),
                             );
@@ -1656,55 +1671,73 @@ impl WallpaperApp {
                                 accent,
                                 &[],
                             );
-                            // "LIVE" badge pill
-                            let pill = Rect {
-                                x: tile.x + 10.0,
-                                y: tile.y + 10.0,
-                                width: 44.0,
-                                height: 22.0,
-                            };
-                            f.paint_rect(pill, 11.0, Color(0, 0, 0, 140));
-                            f.styled_text(
-                                pill,
-                                "LIVE",
-                                Color(255, 255, 255, 255),
-                                self.text_style(10.5, 700, 1),
-                            );
+                            if !reduced && tile.y + tile_h > content.y {
+                                f.continuous(tile);
+                            }
                         }
-                    }
-                    f.mask_rounded_corners(tile, 22.0, theme.background);
-                    f.state_layer(resp, 22.0, theme.primary);
+                    });
+                    f.mask_rounded_corners(tile, 16.0, theme.background);
+                    f.state_layer(resp, 16.0, theme.primary);
                     f.styled_text(
-                        Rect {
-                            x: tile.x,
-                            y: tile.y + tile_h + 6.0,
-                            width: tile_w,
-                            height: 20.0,
-                        },
-                        title,
+                        Rect { y: tile.y + tile_h, height: 32.0, ..tile },
+                        caption,
                         theme.text,
-                        self.text_style(13.5, 500, 0),
-                    );
-                    f.styled_text(
-                        Rect {
-                            x: tile.x,
-                            y: tile.y + tile_h + 24.0,
-                            width: tile_w,
-                            height: 16.0,
-                        },
-                        subtitle,
-                        theme.on_surface_variant,
-                        self.text_style(11.5, 400, 0),
+                        self.text_style(14.0, 500, 1),
                     );
                     if resp.clicked {
                         self.grid_scroll = 0.0;
                         self.push_page(WallpaperPage::CategoryGrid(cat), now, reduced);
                     }
                 }
+                let header = Rect { x: left, y: top + grid_y - 52.0, width, height: 44.0 };
+                f.styled_text(header, "Your photos", theme.text, self.text_style(19.0, 600, 0));
+                let browse = Rect { x: left + width - 104.0, width: 104.0, ..header };
+                let resp = f.target(id(10), browse, "My photos", true, Role::Button);
+                f.paint_rect(browse, 22.0, theme.primary_container);
+                f.paint_material_icon(
+                    Rect { x: browse.x + 14.0, y: browse.y + 12.0, width: 20.0, height: 20.0 },
+                    MaterialIcon::Image,
+                    theme.on_primary_container,
+                );
+                f.styled_text(
+                    Rect { x: browse.x + 41.0, width: 62.0, ..browse },
+                    "Browse",
+                    theme.on_primary_container,
+                    self.text_style(14.0, 600, 0),
+                );
+                f.state_layer(resp, 22.0, theme.primary);
+                let mut open_files = resp.clicked;
+                if self.gallery.is_empty() {
+                    let hero = Rect { x: left, y: top + grid_y, width, height: 152.0 };
+                    let pick = f.target(id(11), hero, "Choose a photo", true, Role::Button);
+                    f.paint_rect(hero, 24.0, theme.surface_low);
+                    paint_my_photos_hero_art(f, hero, theme);
+                    f.state_layer(pick, 24.0, theme.primary);
+                    open_files |= pick.clicked;
+                }
+                if open_files {
+                    self.ensure_files_browser_picker();
+                    self.push_page(WallpaperPage::MyPhotos, now, reduced);
+                }
+                for i in 0..self.gallery.len() {
+                    let tile = Rect {
+                        x: left + (i % cols) as f32 * (photo_w + gap),
+                        y: top + grid_y + (i / cols) as f32 * (photo_h + gap),
+                        width: photo_w,
+                        height: photo_h,
+                    };
+                    if tile.y + tile.height < content.y || tile.y > content.y + content.height {
+                        continue;
+                    }
+                    if self.photo_tile(f, id(100 + i as u64), tile, i, theme) {
+                        action =
+                            self.begin_loading_photo(self.gallery[i].path.clone(), tile, now, reduced);
+                    }
+                }
             });
         });
 
-        WallpaperAction::None
+        action
     }
 
     // =========================================================================
@@ -1952,10 +1985,16 @@ impl WallpaperApp {
         self.back_stack.push(from);
         self.preview = Some(session);
         self.page = WallpaperPage::Preview;
-        let dur = self.scaled_dur(ROUTE_PUSH_DURATION, reduced);
+        let from_gallery = matches!(from, WallpaperPage::Categories | WallpaperPage::Hub);
+        let (kind, duration) = if from_gallery {
+            (RouteAnimKind::ContainerOpen { origin: origin_rect }, CONTAINER_OPEN_DURATION)
+        } else {
+            (RouteAnimKind::SharedAxisPush, ROUTE_PUSH_DURATION)
+        };
+        let dur = self.scaled_dur(duration, reduced);
         self.route_anim = (dur > 0.0).then_some(RouteAnim {
             from_page: from,
-            kind: RouteAnimKind::SharedAxisPush,
+            kind,
             start: now,
             duration: dur,
         });
@@ -2206,6 +2245,10 @@ impl WallpaperApp {
                             Color(240, 200, 200, 255),
                             self.text_style(15.0, 500, 1),
                         );
+                    } else if let Some(photo) = self.gallery.iter()
+                        .find(|photo| p.loading_path.as_ref() == Some(&photo.path))
+                    {
+                        f.paint_image(bounds, &photo.image, ImageFit::Cover, 0.0);
                     } else {
                         let spinner = Rect {
                             x: bounds.x + bounds.width * 0.5 - 22.0,
@@ -3783,6 +3826,8 @@ impl WallpaperApp {
                     f.paint_system_icon(circle.inset(d * 0.24), icon, white);
                 }
             }
+        } else if let Some(start) = self.prefs.start_preview {
+            f.within(b, |f| paint_start_preview(f, b, start, self.prefs.dark_theme, a));
         } else {
             // Home screen dock & themed/styled icon row (matching 07-wallpaper-style-top.png)
             let (cols, _) = self.prefs.grid_dims();
@@ -3914,6 +3959,90 @@ fn paint_four_quadrant_swatch(f: &mut Frame<'_>, circle: Rect, q: [Color; 4]) {
         f.within(quads[i], |f| {
             f.paint_rect(circle, r, q[i]);
         });
+    }
+}
+
+// A representative Start grid. Keep the photo in one plane behind the
+// gutters so dragging and zooming preview the same crop across all tiles.
+fn paint_start_preview(
+    f: &mut Frame<'_>,
+    b: Rect,
+    start: crate::model::StartPreview,
+    dark: bool,
+    alpha: f32,
+) {
+    use bhoo::systems::metro::{
+        self, Grid, Span,
+        motion::{Background, PICTURE_TINT},
+    };
+    let gap = b.width * 0.014;
+    let margin = b.width * 0.034;
+    let grid = Grid { width: b.width - 2.0 * margin, gap };
+    let top = b.height * if start.grouped { 0.18 } else { 0.10 };
+    let backdrop = if !dark {
+        metro::WHITE
+    } else if start.grouped {
+        Color(30, 12, 73, 255)
+    } else {
+        metro::BLACK
+    };
+    let tint = if start.grouped { Color(31, 10, 78, 196) } else { Color(0, 0, 0, 64) };
+    match start.background {
+        Background::FullScreen => f.paint_rect(b, 0.0, tint.opacity(alpha)),
+        Background::Accent => f.paint_rect(b, 0.0, backdrop.opacity(alpha)),
+        Background::Tiles => {
+            let ink = backdrop.opacity(alpha);
+            let pitch = (grid.width + gap) / 3.0;
+            f.paint_rect(Rect { height: top, ..b }, 0.0, ink);
+            f.paint_rect(Rect { width: margin, ..b }, 0.0, ink);
+            f.paint_rect(Rect { x: b.x + b.width - margin, width: margin, ..b }, 0.0, ink);
+            for col in 1..3 {
+                let x = b.x + margin + col as f32 * pitch - gap;
+                f.paint_rect(Rect { x, width: gap, ..b }, 0.0, ink);
+            }
+            for row in 1..4 {
+                let y = b.y + top + row as f32 * pitch - gap;
+                f.paint_rect(Rect { y, height: gap, ..b }, 0.0, ink);
+            }
+            let end = top + 4.0 * pitch - gap;
+            if end < b.height {
+                f.paint_rect(Rect { y: b.y + end, height: b.height - end, ..b }, 0.0, ink);
+            }
+        }
+    }
+    let icons = [
+        SystemIcon::Ring,
+        SystemIcon::Accounts,
+        SystemIcon::Camera,
+        SystemIcon::Language,
+        SystemIcon::MusicNote,
+        SystemIcon::Settings,
+        SystemIcon::Alarm,
+        SystemIcon::Mic,
+        SystemIcon::Search,
+        SystemIcon::Storage,
+        SystemIcon::Palette,
+        SystemIcon::AppsGrid,
+    ];
+    let colors = [
+        Color(0, 128, 112, 240),
+        Color(0, 104, 181, 240),
+        Color(179, 27, 82, 240),
+        Color(94, 57, 171, 240),
+        Color(0, 119, 145, 240),
+    ];
+    for (i, icon) in icons.into_iter().enumerate() {
+        let mut tile = grid.at((i % 3) * 2, (i / 3) * 2, Span::Square);
+        tile.x += b.x + margin;
+        tile.y += b.y + top;
+        let fill = match start.background {
+            Background::Tiles => Color(0, 0, 0, 68),
+            _ if start.grouped => colors[i % colors.len()],
+            Background::FullScreen => PICTURE_TINT,
+            Background::Accent => metro::BLUE,
+        };
+        f.paint_rect(tile, 0.0, fill.opacity(alpha));
+        f.paint_system_icon(tile.inset(tile.width * 0.28), icon, metro::WHITE.opacity(alpha));
     }
 }
 
@@ -4203,6 +4332,48 @@ mod tests {
         assert!(labels.contains(&"Wallpaper colors"));
         assert!(labels.contains(&"Basic colors"));
         assert!(labels.contains(&"Dark theme"));
+    }
+
+    #[test]
+    fn quick_pick_and_gallery_preview_the_original_and_return_without_applying() {
+        let mut app = WallpaperApp::new();
+        let mut ui = Ui::default();
+        ui.motion_preference = MotionPreference::Reduced;
+        let (image, _) = make_test_photo(32, 64);
+        let photo = GalleryPhoto { name: "Alpine".into(), path: "/pictures/Alpine.jpg".into(), image };
+        app.apply_event(WorkerEvent::GalleryLoaded(vec![photo.clone()]), 0.0);
+        let quick = click_label(&mut app, &mut ui, "Alpine", 0.1);
+        let WallpaperAction::LoadPhoto { request_id, path } = quick else { panic!("no quick preview") };
+        assert_eq!(path, photo.path);
+        assert!(app.back(0.2));
+        assert_eq!(app.page, WallpaperPage::Hub);
+
+        click_label(&mut app, &mut ui, "View all wallpapers", 0.7);
+        assert_eq!(app.page, WallpaperPage::Categories);
+        let pick = click_label(&mut app, &mut ui, "Alpine", 0.9);
+        let WallpaperAction::LoadPhoto { request_id: second, path } = pick else {
+            panic!("no gallery preview")
+        };
+        assert_eq!(path, photo.path);
+        assert_ne!(second, request_id);
+        let (image, colors) = make_test_photo(240, 480);
+        for id in [request_id, second] {
+            app.apply_event(
+                WorkerEvent::PhotoLoaded {
+                    request_id: id,
+                    path: path.clone(),
+                    name: photo.name.clone(),
+                    image: image.clone(),
+                    colors: colors.clone(),
+                },
+                1.0,
+            );
+            assert_eq!(app.preview.as_ref().unwrap().source.is_some(), id == second);
+        }
+        assert!(app.back(1.2));
+        assert_eq!(app.page, WallpaperPage::Categories);
+        assert!(matches!(app.home_wallpaper, WallpaperSource::Preset(0)));
+        assert!(matches!(app.lock_wallpaper, WallpaperSource::Preset(0)));
     }
 
     #[test]
