@@ -10,7 +10,8 @@ pub mod emoji_font;
 pub mod keypad;
 pub mod state;
 mod shell_style;
-pub use shell_style::{ShellStyle, ShellProfile};
+pub use shell_style::{ShellStyle, ShellProfile, StartBackground};
+use shell_style::{BACKGROUNDS, background_index};
 pub mod widgets;
 mod wifi;
 pub mod wifi_service;
@@ -1892,6 +1893,7 @@ impl SettingsApp {
             SettingsPage::SystemMonitor => self.system_monitor.content_height(),
             SettingsPage::About => 13.0 * 62.0 + 168.0 + ABOUT_BRAND_HEIGHT,
             SettingsPage::Network | SettingsPage::Sound => 720.0,
+            SettingsPage::Display if sys.shell_style.profile().tiles => 904.0,
             SettingsPage::Display => 780.0,
             SettingsPage::WifiPassword(_) => if self.wifi_advanced_open { 324.0 } else { 260.0 },
             SettingsPage::SavedWifiNetworks => 96.0 + (sys.wifi_saved_networks.len() + sys.wifi_saved_profiles.len().max(sys.wifi_networks.len())) as f32 * 59.0,
@@ -3128,6 +3130,19 @@ impl SettingsApp {
                             sys.shell_style = sys.shell_style.next();
                         }
                         y += 66.0;
+                        if sys.shell_style.profile().tiles {
+                            let index = background_index(sys.start_background);
+                            if paint_pref_row(f, id_base + 339, Rect { x, y, width: w, height: 60.0 },
+                                "Start background", BACKGROUNDS[index].2, p) {
+                                sys.start_background = BACKGROUNDS[(index + 1) % BACKGROUNDS.len()].0;
+                            }
+                            y += 62.0;
+                            if paint_pref_row(f, id_base + 349, Rect { x, y, width: w, height: 60.0 },
+                                "Choose wallpaper", "Wallpaper & style", p) {
+                                action = SettingsAction::OpenWallpaperStyle;
+                            }
+                            y += 62.0;
+                        }
                         f.paint_system_icon(Rect { x: x + 6.0, y: y + 1.0, width: 20.0, height: 20.0 }, SystemIcon::Sun, p.primary);
                         f.styled_text(Rect { x: x + 34.0, y, width: w - 88.0, height: 22.0 }, "Brightness level", p.on_surface, text_style(15.0, 500, 0));
                         f.styled_text(Rect { x: x + w - 50.0, y, width: 44.0, height: 22.0 }, &format!("{}%", (sys.brightness * 100.0).round() as u32), p.on_surface_variant, text_style(13.0, 400, 2));
@@ -4958,6 +4973,7 @@ fn settings_fingerprint(s: &SystemState) -> u64 {
     mix(s.nav_mode as u64);
     mix(s.recents_animation as u64);
     mix(s.shell_style as u64);
+    mix(s.start_background as u64);
     mix(s.clock_pos as u64);
     mix(s.double_tap_sleep as u64);
     mix(s.torch_power_longpress as u64);

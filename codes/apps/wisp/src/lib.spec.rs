@@ -3276,11 +3276,15 @@ fn metro_home_opens_notifications_drawer_and_settings_from_touch() {
     demo.shade_stage = 0;
     demo.shade_anim.snap(0.0);
 
-    tap(&mut ui, &mut demo, 0.7, [330.0, 100.0]);
+    demo.start_scroll = demo.last_scroll_max[ScrollTarget::Start as usize];
+    step(&mut ui, &mut demo, 0.6, None, false, false, touch);
+    let list = ui.semantics().iter().find(|node| node.label.as_ref() == "All apps").unwrap().bounds;
+    tap(&mut ui, &mut demo, 0.7, [list.x + list.width / 2., list.y + list.height / 2.]);
     assert!(demo.drawer_open);
     demo.drawer_open = false;
     demo.drawer_anim.snap(0.0);
 
+    demo.start_scroll = 0.;
     let origin = demo
         .find_home_or_dock_icon_rect(AppId::Settings, demo.last_phone_rect, 31.0, 44.0)
         .expect("Metro Settings tile");
@@ -3486,4 +3490,35 @@ fn metro_back_hold_switches_tasks_and_list_swipes_both_ways() {
     step(&mut ui, &mut shell, 4.1, center, true, false, touch);
     step(&mut ui, &mut shell, 4.2, center, false, true, touch);
     assert_eq!(shell.mode, ShellMode::Fullscreen(AppId::Settings));
+}
+
+#[test]
+fn start_can_scroll_to_the_last_tile_in_every_background_mode() {
+    let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+    shell.sys.shell_style = settings::ShellStyle::WindowsPhone;
+    shell.home_icons.extend(AppId::ALL.iter().enumerate().map(|(i, app)| (1, i, HomeApp::Builtin(*app))));
+    let mut ui = Ui::default();
+    let touch = PointerKind::Touch;
+    use settings::StartBackground::*;
+    for (i, background) in [FullScreen, Tiles, Accent].into_iter().enumerate() {
+        shell.sys.start_background = background;
+        shell.start_scroll = 0.;
+        let t = i as f64;
+        step(&mut ui, &mut shell, t, None, false, false, touch);
+        let limit = shell.last_scroll_max[ScrollTarget::Start as usize];
+        assert!(limit > 0.);
+        step(&mut ui, &mut shell, t + 0.1, Some([160., 670.]), true, false, touch);
+        step(&mut ui, &mut shell, t + 0.2, Some([160., 375.]), false, false, touch);
+        let drag = (shell.press_ctx, shell.gesture, shell.start_scroll);
+        step(&mut ui, &mut shell, t + 0.3, Some([160., 80.]), false, false, touch);
+        step(&mut ui, &mut shell, t + 0.4, Some([160., 80.]), false, true, touch);
+        assert!(shell.start_scroll > 0. && shell.start_scroll <= limit, "{background:?} {drag:?} end {} / {limit}", shell.start_scroll);
+        assert!(!shell.drawer_open);
+        assert_eq!(shell.mode, ShellMode::Home);
+        shell.scroll_fling = None;
+        shell.start_scroll = limit;
+        step(&mut ui, &mut shell, t + 0.6, None, false, false, touch);
+        let list = ui.semantics().iter().find(|node| node.label.as_ref() == "All apps").unwrap().bounds;
+        assert!(list.y > 690. && list.y + list.height < 810.);
+    }
 }

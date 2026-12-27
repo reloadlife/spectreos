@@ -63,6 +63,18 @@ impl ShellStyle {
     }
 }
 
+pub use bhoo::systems::metro::motion::Background as StartBackground;
+
+pub(crate) const BACKGROUNDS: &[(StartBackground, &str, &str)] = &[
+    (StartBackground::FullScreen, "full", "Full screen wallpaper"),
+    (StartBackground::Tiles, "tiles", "Wallpaper inside tiles"),
+    (StartBackground::Accent, "accent", "Solid accent tiles"),
+];
+
+pub(crate) fn background_index(value: StartBackground) -> usize {
+    BACKGROUNDS.iter().position(|b| b.0 == value).unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

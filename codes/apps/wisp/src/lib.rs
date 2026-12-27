@@ -915,6 +915,7 @@ enum ScrollTarget {
     HomeSettings = 4,
     QsEdit = 5,
     Settings = 6,
+    Start = 7,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1187,6 +1188,7 @@ pub struct LauncherDemo<E: EmbeddedApps = NoopEmbeddedApps> {
     wallpaper_tab_basic: bool,
     drawer_open: bool,
     drawer_anim: Anim,
+    start_scroll: f32,
     drawer_scroll: f32,
     drawer_search: String,
     ime_target: Option<u64>,
@@ -1310,7 +1312,7 @@ pub struct LauncherDemo<E: EmbeddedApps = NoopEmbeddedApps> {
     last_frame_time: f64,
     long_press_fired: bool,
     scroll_fling: Option<(ScrollTarget, f32)>,
-    scroll_stretches: [EdgeStretch; 7],
+    scroll_stretches: [EdgeStretch; 8],
     preview_notif_swipe: Option<(u32, f32)>,
     preview_stretch: Option<(ScrollTarget, f32)>,
 
@@ -1336,7 +1338,7 @@ pub struct LauncherDemo<E: EmbeddedApps = NoopEmbeddedApps> {
     last_overview_cards: Vec<(usize, Rect)>,
     last_overview_step: f32,
     last_overview_max: f32,
-    last_scroll_max: [f32; 7],
+    last_scroll_max: [f32; 8],
 
     // Toast
     toast: Option<(String, f64)>,
@@ -1536,6 +1538,7 @@ impl<E: EmbeddedApps> Default for LauncherDemo<E> {
             wallpaper_tab_basic: true,
             drawer_open: false,
             drawer_anim: Anim::at(0.0),
+            start_scroll: 0.0,
             drawer_scroll: 0.0,
             drawer_search: String::new(),
             ime_target: None,
@@ -1656,7 +1659,7 @@ impl<E: EmbeddedApps> Default for LauncherDemo<E> {
             last_frame_time: 0.0,
             long_press_fired: false,
             scroll_fling: None,
-            scroll_stretches: [EdgeStretch::default(); 7],
+            scroll_stretches: [EdgeStretch::default(); 8],
             preview_notif_swipe: None,
             preview_stretch: None,
             last_ws_rect: Rect::default(),
@@ -1680,7 +1683,7 @@ impl<E: EmbeddedApps> Default for LauncherDemo<E> {
             last_overview_cards: Vec::new(),
             last_overview_step: 300.0,
             last_overview_max: 0.0,
-            last_scroll_max: [0.0; 7],
+            last_scroll_max: [0.0; 8],
             toast: None,
         };
         if shell.sys.grid_dims() != (5, 5) {
@@ -4056,9 +4059,9 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         nav_h: f32,
     ) -> Option<Rect> {
         if self.style().tiles {
-            return self.metro_tiles(phone, status_h, nav_h)
+            return self.start_layout(phone, status_h, nav_h).apps
                 .into_iter()
-                .find_map(|(app, rect)| (&app == shortcut).then_some(rect));
+                .find_map(|(app, rect, _)| (&app == shortcut).then_some(rect));
         }
         let dock_h = 84.0;
         let dock_y = phone.y + phone.height - nav_h - dock_h - 4.0;
@@ -5367,6 +5370,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
 
     fn scroll_mut_for(&mut self, target: ScrollTarget) -> (&mut f32, f32) {
         match target {
+            ScrollTarget::Start => (&mut self.start_scroll, self.last_scroll_max[target as usize]),
             ScrollTarget::Drawer => (&mut self.drawer_scroll, self.last_scroll_max[0]),
             ScrollTarget::ShadeNotifs => (&mut self.shade_scroll, self.last_scroll_max[1]),
             ScrollTarget::Widgets => (&mut self.widgets_scroll, self.last_scroll_max[2]),
@@ -6204,7 +6208,15 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                         PressContext::HomeBlank
                         | PressContext::HomeIcon { .. }
                         | PressContext::DockIcon { .. } => {
-                            if dy < 0.0 && dy.abs() > dx.abs() * 1.05 {
+                            if self.style().tiles && dy.abs() > dx.abs() * 1.05
+                                && (dy < 0.0 || self.start_scroll > 0.0)
+                            {
+                                self.gesture = ActiveGesture::ListScroll {
+                                    target: ScrollTarget::Start,
+                                    last_y: anchor_y,
+                                    max_scroll: self.last_scroll_max[ScrollTarget::Start as usize],
+                                };
+                            } else if dy < 0.0 && dy.abs() > dx.abs() * 1.05 {
                                 self.gesture = ActiveGesture::DrawerScrub {
                                     start_val: self.drawer_anim.value,
                                     anchor_y,
@@ -6589,6 +6601,16 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                                 self.home_stretch.reset();
                                 self.home_page_anim.snap(raw);
                             }
+                        }
+                        // Start has a fixed wallpaper plane and no Android edge stretch.
+                        // Clamp here so overshoot cannot consume the next drag.
+                        ActiveGesture::ListScroll {
+                            target: ScrollTarget::Start,
+                            last_y,
+                            max_scroll,
+                        } => {
+                            self.start_scroll = (self.start_scroll + *last_y - pt[1]).clamp(0., *max_scroll);
+                            *last_y = pt[1];
                         }
                         ActiveGesture::ListScroll {
                             target,
@@ -8799,6 +8821,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             ShellMode::Home => {
                 if self.drawer_anim.value > 0.85
                     || self.widgets_anim.value > 0.85
+                    || (self.style().tiles && self.sys.start_background != settings::StartBackground::FullScreen)
                     || self.launcher_sub != LauncherSub::None
                 {
                     self.sys.dark_theme

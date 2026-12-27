@@ -233,6 +233,15 @@ struct ThemedCache {
     glyphs: [Image; APP_COUNT],
 }
 
+/// Keep the white Start glyphs separate from the dynamic Android palette cache.
+pub(super) fn start_glyph(app: AppId) -> Image {
+    static GLYPHS: OnceLock<[Image; APP_COUNT]> = OnceLock::new();
+    GLYPHS.get_or_init(|| {
+        let icons = decoded_icons();
+        std::array::from_fn(|i| build_themed(&icons[i], Color(0, 0, 0, 0), Color(255, 255, 255, 255), true))
+    })[app_index(app)].clone()
+}
+
 fn themed_cache_entry(app: AppId, bg: Color, fg: Color, glyph_only: bool) -> Image {
     static CACHE: OnceLock<Mutex<Option<ThemedCache>>> = OnceLock::new();
     let lock = CACHE.get_or_init(|| Mutex::new(None));

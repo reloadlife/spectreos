@@ -510,6 +510,7 @@ pub struct SystemState {
     pub nav_mode: NavMode,
     pub recents_animation: RecentsAnimation,
     pub shell_style: crate::ShellStyle,
+    pub start_background: crate::StartBackground,
     pub grid_idx: usize,
     pub themed_icons: bool,
     pub themed_drawer_icons: bool,
@@ -624,6 +625,7 @@ impl Default for SystemState {
             nav_mode: NavMode::Gestural,
             recents_animation: RecentsAnimation::Slide,
             shell_style: crate::ShellStyle::default(),
+            start_background: crate::StartBackground::FullScreen,
             grid_idx: 0,
             themed_icons: true,
             themed_drawer_icons: false,
@@ -907,6 +909,7 @@ impl SystemState {
                     "recents_animation={}\n",
                     "metro_launcher={}\n",
                     "shell_style={}\n",
+                    "start_background={}\n",
                     "clock_pos={}\n",
                     "double_tap_sleep={}\n",
                     "torch_power_longpress={}\n",
@@ -959,6 +962,7 @@ impl SystemState {
                 self.recents_animation.label(),
                 self.shell_style == crate::ShellStyle::WindowsPhone,
                 self.shell_style.profile().key,
+                crate::BACKGROUNDS[crate::background_index(self.start_background)].1,
                 clock_str,
                 self.double_tap_sleep,
                 self.torch_power_longpress,
@@ -1054,6 +1058,11 @@ impl SystemState {
                         } else {
                             crate::ShellStyle::Android
                         },
+                        "start_background" => {
+                            if let Some(entry) = crate::BACKGROUNDS.iter().find(|entry| entry.1 == v) {
+                                self.start_background = entry.0;
+                            }
+                        }
                         "shell_style" => {
                             if let Some(style) = crate::ShellStyle::from_key(v) {
                                 self.shell_style = style;
@@ -1180,8 +1189,18 @@ impl SystemState {
     }
 }
 
+// Keep the persistence test's selected shell style local to its thread.
+#[cfg(test)]
+thread_local! {
+    static TEST_CONFIG_HOME: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn xdg_config_home() -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    if let Some(path) = TEST_CONFIG_HOME.with_borrow(Clone::clone) {
+        return Some(path);
+    }
     if let Ok(v) = std::env::var("XDG_CONFIG_HOME") {
         let p = std::path::PathBuf::from(&v);
         if !v.is_empty() && p.is_absolute() {
@@ -1796,12 +1815,10 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
-        // SAFETY: unit test runs isolated in this crate
-        unsafe {
-            std::env::set_var("XDG_CONFIG_HOME", &tmp);
-        }
+        TEST_CONFIG_HOME.set(Some(tmp.clone()));
         let mut st = SystemState::default();
         st.shell_style = crate::ShellStyle::WindowsPhone;
+        st.start_background = crate::StartBackground::Tiles;
         st.nav_mode = NavMode::ThreeButton;
         st.shiraz_enabled = true;
         st.shiraz_prewarm_memory = false;
@@ -1814,6 +1831,7 @@ mod tests {
         let mut loaded = SystemState::default();
         loaded.load_persisted_settings();
         assert_eq!(loaded.shell_style, crate::ShellStyle::WindowsPhone);
+        assert_eq!(loaded.start_background, crate::StartBackground::Tiles);
         assert_eq!(loaded.nav_mode, NavMode::ThreeButton);
         assert!(loaded.shiraz_enabled);
         assert!(!loaded.shiraz_prewarm_memory);
@@ -1830,6 +1848,11 @@ mod tests {
         loaded.load_persisted_settings();
         assert_eq!(loaded.emoji_font, None);
 
+        for &(mode, _, _) in crate::BACKGROUNDS {
+            st.start_background = mode;
+            st.save_persisted_settings();
+            assert_eq!(SystemState::default().start_background, mode);
+        }
         let path = tmp.join("wisp/settings.conf");
         std::fs::write(&path, "metro_launcher=false\n").unwrap();
         loaded.load_persisted_settings();
@@ -1837,6 +1860,7 @@ mod tests {
         std::fs::write(&path, "metro_launcher=true\n").unwrap();
         loaded.load_persisted_settings();
         assert_eq!(loaded.shell_style, crate::ShellStyle::WindowsPhone);
+        TEST_CONFIG_HOME.set(None);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
