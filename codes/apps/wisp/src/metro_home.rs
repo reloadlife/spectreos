@@ -5,8 +5,10 @@ const TILE_ID: u64 = LAUNCHER_ID + 30_000;
 
 pub(super) struct StartLayout {
     pub(super) apps: Vec<(HomeApp, Rect, Span)>,
-    all_apps: Rect,
-    limit: f32,
+    pub(super) all_apps: Rect,
+    pub(super) groups: Vec<String>,
+    pub(super) pitch: f32,
+    pub(super) limit: f32,
 }
 
 fn face(app: &HomeApp, clock: ClockReading) -> Option<wp8::TileFace<'static>> {
@@ -101,6 +103,15 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         } else if blocks % 2 == 1 {
             spans[slot] = Span::Wide;
         }
+        if self.style().grouped_start {
+            let view = metro::rect(
+                phone.x,
+                phone.y + status,
+                phone.width,
+                (phone.height - status - nav).max(1.),
+            );
+            return self.grouped_layout(view, apps);
+        }
         let mut cells = grid.pack(spans.iter().copied());
         let end = cells.iter().map(|r| r.y + r.height).fold(y, f32::max);
         let limit = (end + 66. - bottom).max(0.);
@@ -115,6 +126,8 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 .zip(spans)
                 .map(|((app, rect), span)| (app, rect, span))
                 .collect(),
+            groups: Vec::new(),
+            pitch: 0.,
             all_apps: metro::rect(x + width - 52., end + 6. - offset, 52., 52.),
             limit,
         }
@@ -130,9 +143,16 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         alpha: f32,
     ) {
         let palette = self.sys.palette();
+        let grouped = self.style().grouped_start;
         let background = self.sys.start_background;
         let light = !self.sys.dark_theme && background != Background::FullScreen;
-        let backdrop = if light { metro::WHITE } else { metro::BLACK };
+        let backdrop = if light {
+            metro::WHITE
+        } else if grouped {
+            Color(30, 12, 73, 255)
+        } else {
+            metro::BLACK
+        };
         let ink = if light { metro::BLACK } else { metro::WHITE };
         let tile_color = match background {
             Background::FullScreen => motion::PICTURE_TINT,
@@ -187,11 +207,22 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         if alpha < 1.0 {
             f.push_layer(phone, alpha);
         }
+        if grouped {
+            self.tile_groups.prepare(
+                f,
+                view,
+                now,
+                if animate { self.sys.anim_scale() } else { 0. },
+                allow_input,
+            );
+        }
         let mut layout = self.start_layout(phone, status, nav);
         let limit = layout.limit;
         self.last_scroll_max[ScrollTarget::Start as usize] = limit;
-        self.start_scroll = self.start_scroll.clamp(0., limit);
-        if allow_input && f.scroll_y(view) != 0. {
+        if !grouped {
+            self.start_scroll = self.start_scroll.clamp(0., limit);
+        }
+        if allow_input && !grouped && f.scroll_y(view) != 0. {
             self.start_scroll = (self.start_scroll + f.scroll_y(view)).clamp(0., limit);
             layout = self.start_layout(phone, status, nav);
         }
@@ -202,7 +233,15 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         };
         if background == Background::FullScreen {
             f.within(phone, |f| self.paint_home_wallpaper(f, picture, now));
-            f.paint_rect(phone, 0., Color(0, 0, 0, 64));
+            f.paint_rect(
+                phone,
+                0.,
+                if grouped {
+                    Color(31, 10, 78, 196)
+                } else {
+                    Color(0, 0, 0, 64)
+                },
+            );
         } else {
             f.paint_rect(phone, 0., backdrop);
         }
@@ -211,9 +250,21 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         }
         f.within(view, |f| {
             f.without_input(!allow_input, |f| {
+                if grouped && age.is_none() {
+                    self.tile_groups.header(f, view, &layout, now, ink);
+                    if self.tile_groups.directory {
+                        self.tile_groups.show_directory(f, view, &layout, now, ink);
+                        return;
+                    }
+                }
                 let mut ui = Phone::<()>::new(tile_color);
                 let all_apps_rect = layout.all_apps;
-                let visible = |r: Rect| r.y < view.y + view.height && r.y + r.height > view.y;
+                let visible = |r: Rect| {
+                    r.y < view.y + view.height
+                        && r.y + r.height > view.y
+                        && r.x < view.x + view.width
+                        && r.x + r.width > view.x
+                };
                 // WP8 app-list shortcut. The accessible name stays on the
                 // touch target while the surface only displays the arrow.
                 let circle = metro::center(all_apps_rect, 34.);
@@ -225,9 +276,16 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 });
                 let x = circle.x + 17.;
                 let y = circle.y + 17.;
-                ui.line([x - 9., y], [x + 9., y], 2., ink);
+                let arrow = |dx, dy| {
+                    if grouped {
+                        [x + dy, y + dx]
+                    } else {
+                        [x + dx, y + dy]
+                    }
+                };
+                ui.line(arrow(-9., 0.), arrow(9., 0.), 2., ink);
                 for sign in [-1., 1.] {
-                    ui.line([x + 9., y], [x + 1., y + sign * 8.], 2., ink);
+                    ui.line(arrow(9., 0.), arrow(1., sign * 8.), 2., ink);
                 }
                 let angle = turn(all_apps_rect, false);
                 if angle > 0. {
@@ -247,10 +305,40 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                     self.drawer_anim.set(1.0, now, 0.32, 0.22);
                 }
 
+                let restore = if grouped && age.is_none() {
+                    self.tile_groups.restore_pose(now, view)
+                } else {
+                    None
+                };
+                if let Some((pivot, scale, opacity)) = restore {
+                    f.push_transform(
+                        [pivot.x + pivot.width / 2., pivot.y + pivot.height / 2.],
+                        [0.; 2],
+                        [scale; 2],
+                        0.,
+                    );
+                    f.push_layer(view, opacity);
+                }
                 for (index, (app, rect, span)) in layout.apps.into_iter().enumerate() {
                     if !visible(rect) {
                         continue;
                     }
+                    let tile_color = if grouped && background != Background::Tiles {
+                        let key = match &app {
+                            HomeApp::Builtin(id) => *id as usize,
+                            HomeApp::Desktop(id) => id.bytes().map(usize::from).sum(),
+                            HomeApp::Folder(_) => index,
+                        };
+                        super::metro_groups::color(key).opacity(
+                            if background == Background::FullScreen {
+                                0.94
+                            } else {
+                                1.
+                            },
+                        )
+                    } else {
+                        tile_color
+                    };
                     let selected = match self.app_transition {
                         AppTransition::Opening { app: id, .. } => app == HomeApp::Builtin(id),
                         AppTransition::OpeningDesktop { origin, .. } => origin == rect,
@@ -352,7 +440,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                         f.pop_layer();
                         f.pop_transform();
                     }
-                    if response.clicked {
+                    if response.clicked && restore.is_none() {
                         match app {
                             HomeApp::Builtin(app) => self.open_app_from(
                                 app,
@@ -370,6 +458,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                             HomeApp::Folder(_) => {}
                         }
                     }
+                }
+                if restore.is_some() {
+                    f.pop_layer();
+                    f.pop_transform();
                 }
             })
         });

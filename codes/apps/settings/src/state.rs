@@ -960,7 +960,7 @@ impl SystemState {
                 self.show_battery_pct,
                 nav_str,
                 self.recents_animation.label(),
-                self.shell_style == crate::ShellStyle::WindowsPhone,
+                self.shell_style.profile().tiles,
                 self.shell_style.profile().key,
                 crate::BACKGROUNDS[crate::background_index(self.start_background)].1,
                 clock_str,
@@ -1848,6 +1848,11 @@ mod tests {
         loaded.load_persisted_settings();
         assert_eq!(loaded.emoji_font, None);
 
+        for &style in crate::ShellStyle::ALL {
+            st.shell_style = style;
+            st.save_persisted_settings();
+            assert_eq!(SystemState::default().shell_style, style);
+        }
         for &(mode, _, _) in crate::BACKGROUNDS {
             st.start_background = mode;
             st.save_persisted_settings();

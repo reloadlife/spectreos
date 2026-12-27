@@ -19,6 +19,7 @@ mod apps;
 mod viewfinder;
 mod home_layout;
 mod metro_home;
+mod metro_groups;
 mod metro_bars;
 mod metro_tasks;
 mod metro_launch;
@@ -967,6 +968,26 @@ enum PressContext {
     },
 }
 
+#[derive(Clone)]
+enum DrawerItem {
+    Builtin(AppId),
+    Desktop {
+        idx: usize,
+        id: String,
+        name: String,
+        icon_name: Option<String>,
+    },
+}
+
+impl DrawerItem {
+    fn shortcut(&self) -> HomeApp {
+        match self {
+            Self::Builtin(app) => HomeApp::Builtin(*app),
+            Self::Desktop { id, .. } => HomeApp::Desktop(id.clone()),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ActiveGesture {
     None,
@@ -983,6 +1004,7 @@ enum ActiveGesture {
         anchor_y: f32,
         span: f32,
     },
+    GroupPan { anchor_x: f32 },
     AppListPan { start_val: f32, anchor_x: f32 },
     DrawerScrub {
         start_val: f32,
@@ -1188,6 +1210,7 @@ pub struct LauncherDemo<E: EmbeddedApps = NoopEmbeddedApps> {
     drawer_open: bool,
     drawer_anim: Anim,
     start_scroll: f32,
+    tile_groups: metro_groups::State,
     drawer_scroll: f32,
     drawer_search: String,
     ime_target: Option<u64>,
@@ -1537,6 +1560,7 @@ impl<E: EmbeddedApps> Default for LauncherDemo<E> {
             drawer_open: false,
             drawer_anim: Anim::at(0.0),
             start_scroll: 0.0,
+            tile_groups: Default::default(),
             drawer_scroll: 0.0,
             drawer_search: String::new(),
             ime_target: None,
@@ -4136,6 +4160,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             || self.home_popup != HomePopup::None
             || self.widgets_open
             || self.drawer_open
+            || (self.style().grouped_start && self.tile_groups.can_go_back())
             || self.launcher_sub != LauncherSub::None
             || self.mode != ShellMode::Home
             || self.freeform.is_some()
@@ -4582,6 +4607,9 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
     }
 
     fn go_home_with_rect(&mut self, from_override: Option<(Rect, f32)>, now: f64) {
+        if self.mode == ShellMode::Home && self.style().grouped_start && !self.drawer_open {
+            self.tile_groups.home(now);
+        }
         self.open_home_folder = None;
         self.pending_recent_task = None;
         if self.mode == ShellMode::Overview && !self.tasks.is_empty() {
@@ -5117,6 +5145,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 self.drawer_open = false;
                 self.drawer_anim.set(0.0, now, 0.26, 0.20);
             }
+            return;
+        }
+        if self.mode == ShellMode::Home && self.style().grouped_start
+            && self.launcher_sub == LauncherSub::None && self.tile_groups.back(now) {
             return;
         }
         if self.launcher_sub != LauncherSub::None {
@@ -6206,7 +6238,11 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                         PressContext::HomeBlank
                         | PressContext::HomeIcon { .. }
                         | PressContext::DockIcon { .. } => {
-                            if self.style().tiles && dy.abs() > dx.abs() * 1.05
+                            if self.style().grouped_start && self.tile_groups.directory {
+                                // The directory owns its scroll viewport.
+                            } else if self.style().grouped_start && dx.abs() > dy.abs() * 1.05 {
+                                self.gesture = ActiveGesture::GroupPan { anchor_x };
+                            } else if self.style().tiles && !self.style().grouped_start && dy.abs() > dx.abs() * 1.05
                                 && (dy < 0.0 || self.start_scroll > 0.0)
                             {
                                 self.gesture = ActiveGesture::ListScroll {
@@ -6403,6 +6439,9 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                             let val = (1.0 + offset / travel).clamp(min_v, max_v);
                             self.shade_dismiss_motion = *start_stage == 1 && val < 1.0;
                             self.shade_anim.snap(val);
+                        }
+                        ActiveGesture::GroupPan { anchor_x } => {
+                            self.tile_groups.drag(pt[0] - *anchor_x, now);
                         }
                         ActiveGesture::AppListPan { start_val, anchor_x } => {
                             self.drawer_anim.snap((*start_val - (pt[0] - *anchor_x) / phone.width.max(1.)).clamp(0., 1.));
@@ -6815,6 +6854,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                         0
                     };
                     self.settle_shade_with_velocity(stage.clamp(min_stage, max_stage), vy, now);
+                }
+                ActiveGesture::GroupPan { anchor_x } => {
+                    let dx = input.pointer.map_or(0., |p| p[0] - anchor_x);
+                    self.tile_groups.release(dx, vx, input.cancelled || input.blurred, now);
                 }
                 ActiveGesture::AppListPan { .. } => {
                     if !input.cancelled && !input.blurred {
@@ -11622,6 +11665,76 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         }
     }
 
+    fn drawer_items(&self, q: &str) -> Vec<DrawerItem> {
+        // Unified alphabetical App Drawer: real Freedesktop `.desktop` apps (with XDG Icon Theme
+        // PNG/SVG icons) alongside Wisp built-in apps (avoiding duplicates when a built-in app
+        // maps to a discovered `.desktop` entry).
+        let phone_backend = self.desktop_registry.find_for_builtin(AppId::Phone);
+        let camera_backend = self.desktop_registry.find_for_builtin(AppId::Camera);
+        let messages_backend = self.desktop_registry.find_for_builtin(AppId::Messaging);
+        let mut drawer_items: Vec<DrawerItem> = Vec::new();
+        for &a in AppId::ALL.iter() {
+            if self.is_app_hidden(a) {
+                continue;
+            }
+            // Phone and Messages share their launcher identities with the dock.
+            let backend = match a {
+                AppId::Phone => phone_backend,
+                AppId::Camera => camera_backend,
+                AppId::Messaging => messages_backend,
+                AppId::Settings | AppId::Files | AppId::Calendar => None,
+                _ if self.desktop_registry.find_for_builtin(a).is_some() => continue,
+                _ => None,
+            };
+            if q.is_empty()
+                || (a == AppId::Phone && "calls".contains(q))
+                || a.name().to_ascii_lowercase().contains(q)
+                || backend.is_some_and(|entry| entry.matches_query(q))
+            {
+                drawer_items.push(DrawerItem::Builtin(a));
+            }
+        }
+        let other_files_id = self
+            .desktop_registry
+            .find_for_builtin(AppId::Files)
+            .map(|app| app.id.as_str());
+        for (idx, dapp) in self.desktop_registry.apps.iter().enumerate() {
+            // Fingerprint Lab is a hardware diagnostic, separate from launcher apps.
+            if dapp.wisp_tool().is_none()
+                && messages_backend.is_none_or(|entry| entry.id != dapp.id)
+                && Some(dapp.id.as_str()) != other_files_id
+                && dapp.id != "org.spectreos.Files.desktop"
+                && !dapp
+                    .id
+                    .eq_ignore_ascii_case("org.spectreos.Settings.desktop")
+                && !dapp.id.eq_ignore_ascii_case("org.gnome.Settings.desktop")
+                && dapp.id != "org.spectre.Fingerprint"
+                && dapp.id != "org.spectre.Fingerprint.desktop"
+                && dapp.matches_query(q)
+            {
+                drawer_items.push(DrawerItem::Desktop {
+                    idx,
+                    id: dapp.id.clone(),
+                    name: dapp.name.clone(),
+                    icon_name: dapp.icon.clone(),
+                });
+            }
+        }
+        drawer_items.sort_by(|a, b| {
+            let na = match a {
+                DrawerItem::Builtin(app) => app.name(),
+                DrawerItem::Desktop { name, .. } => name.as_str(),
+            };
+            let nb = match b {
+                DrawerItem::Builtin(app) => app.name(),
+                DrawerItem::Desktop { name, .. } => name.as_str(),
+            };
+            na.to_ascii_lowercase().cmp(&nb.to_ascii_lowercase())
+        });
+
+        drawer_items
+    }
+
     fn render_app_drawer(
         &mut self,
         f: &mut Frame<'_>,
@@ -11799,83 +11912,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         };
         let q = self.drawer_search.trim().to_ascii_lowercase();
 
-        #[derive(Clone)]
-        enum DrawerItem {
-            Builtin(AppId),
-            Desktop {
-                idx: usize,
-                id: String,
-                name: String,
-                icon_name: Option<String>,
-            },
-        }
-
-        // Unified alphabetical App Drawer: real Freedesktop `.desktop` apps (with XDG Icon Theme
-        // PNG/SVG icons) alongside Wisp built-in apps (avoiding duplicates when a built-in app
-        // maps to a discovered `.desktop` entry).
-        let phone_backend = self.desktop_registry.find_for_builtin(AppId::Phone);
-        let camera_backend = self.desktop_registry.find_for_builtin(AppId::Camera);
-        let messages_backend = self.desktop_registry.find_for_builtin(AppId::Messaging);
-        let mut drawer_items: Vec<DrawerItem> = Vec::new();
-        for &a in AppId::ALL.iter() {
-            if self.is_app_hidden(a) {
-                continue;
-            }
-            // Phone and Messages share their launcher identities with the dock.
-            let backend = match a {
-                AppId::Phone => phone_backend,
-                AppId::Camera => camera_backend,
-                AppId::Messaging => messages_backend,
-                AppId::Settings | AppId::Files | AppId::Calendar => None,
-                _ if self.desktop_registry.find_for_builtin(a).is_some() => continue,
-                _ => None,
-            };
-            if q.is_empty()
-                || (a == AppId::Phone && "calls".contains(&q))
-                || a.name().to_ascii_lowercase().contains(&q)
-                || backend.is_some_and(|entry| entry.matches_query(&q))
-            {
-                drawer_items.push(DrawerItem::Builtin(a));
-            }
-        }
-        let other_files_id = self
-            .desktop_registry
-            .find_for_builtin(AppId::Files)
-            .map(|app| app.id.as_str());
-        for (idx, dapp) in self.desktop_registry.apps.iter().enumerate() {
-            // Fingerprint Lab is a hardware diagnostic, separate from launcher apps.
-            if dapp.wisp_tool().is_none()
-                && messages_backend.is_none_or(|entry| entry.id != dapp.id)
-                && Some(dapp.id.as_str()) != other_files_id
-                && dapp.id != "org.spectreos.Files.desktop"
-                && !dapp
-                    .id
-                    .eq_ignore_ascii_case("org.spectreos.Settings.desktop")
-                && !dapp.id.eq_ignore_ascii_case("org.gnome.Settings.desktop")
-                && dapp.id != "org.spectre.Fingerprint"
-                && dapp.id != "org.spectre.Fingerprint.desktop"
-                && dapp.matches_query(&q)
-            {
-                drawer_items.push(DrawerItem::Desktop {
-                    idx,
-                    id: dapp.id.clone(),
-                    name: dapp.name.clone(),
-                    icon_name: dapp.icon.clone(),
-                });
-            }
-        }
-        drawer_items.sort_by(|a, b| {
-            let na = match a {
-                DrawerItem::Builtin(app) => app.name(),
-                DrawerItem::Desktop { name, .. } => name.as_str(),
-            };
-            let nb = match b {
-                DrawerItem::Builtin(app) => app.name(),
-                DrawerItem::Desktop { name, .. } => name.as_str(),
-            };
-            na.to_ascii_lowercase().cmp(&nb.to_ascii_lowercase())
-        });
-
+        let drawer_items = self.drawer_items(&q);
         let cols = if metro { 1_usize } else { 5 };
         let cell_w = grid_area.width / cols as f32;
         let cell_h = if metro { 62. } else { 98. };
@@ -11937,10 +11974,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                             width: icon_sz,
                             height: icon_sz,
                         };
-                        let app_key = match item {
-                            DrawerItem::Builtin(app) => HomeApp::Builtin(*app),
-                            DrawerItem::Desktop { id, .. } => HomeApp::Desktop(id.clone()),
-                        };
+                        let app_key = item.shortcut();
                         let mut hit = cell.intersect(grid_area);
                         hit.x += sheet_dx;
                         hit.y += sheet_dy;

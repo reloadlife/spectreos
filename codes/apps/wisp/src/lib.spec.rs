@@ -3333,10 +3333,13 @@ fn metro_action_center_uses_pinned_actions_and_real_notification_targets() {
     assert_eq!(shell.mode, ShellMode::Fullscreen(AppId::Settings));
     shell.settings_app.navigate(settings::SettingsPage::Display, 1.9);
     step(&mut ui, &mut shell, 2.8, None, false, false, touch);
-    // Tapping this switch would persist the launcher choice for other tests.
-    assert!(ui.semantics().iter().any(|node| {
-        node.label.as_ref() == "Windows Phone style" && node.role == Role::Switch && node.enabled
-    }));
+    tap(&mut ui, &mut shell, "System style", 3.);
+    step(&mut ui, &mut shell, 3.6, None, false, false, touch);
+    for style in settings::ShellStyle::ALL {
+        assert!(ui.semantics().iter().any(|node| {
+            node.label.as_ref() == style.profile().label && node.role == Role::Radio && node.enabled
+        }));
+    }
 }
 
 #[test]
@@ -3613,4 +3616,61 @@ fn metro_display_timeout_dialog_turns_on_open_and_back() {
     }
     assert!(!shell.settings_app.is_dialog_open());
     assert_eq!(shell.settings_app.current_page(), settings::SettingsPage::Display);
+}
+
+#[test]
+fn windows_eight_groups_swipe_zoom_launch_and_restore() {
+    let mut ui = Ui::default();
+    let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+    shell.sys.shell_style = settings::ShellStyle::Windows8;
+    let touch = PointerKind::Touch;
+    let tap = |ui: &mut Ui, shell: &mut LauncherDemo, label: &str, time: f64| {
+        let b = ui.semantics().iter().find(|node| node.enabled && node.label.as_ref() == label)
+            .unwrap_or_else(|| panic!("missing {label}")).bounds;
+        let point = Some([b.x + b.width * 0.5, b.y + b.height * 0.5]);
+        step(ui, shell, time, point, true, false, touch);
+        step(ui, shell, time + 0.05, point, false, true, touch);
+        step(ui, shell, time + 0.5, None, false, false, touch);
+    };
+    step(&mut ui, &mut shell, 0., None, false, false, touch);
+    let first = shell.start_layout(shell.last_phone_rect, 31., 47.);
+    assert!(first.groups.len() >= 2);
+    step(&mut ui, &mut shell, 0.1, Some([320., 310.]), true, false, touch);
+    step(&mut ui, &mut shell, 0.2, Some([60., 310.]), false, false, touch);
+    step(&mut ui, &mut shell, 0.25, Some([60., 310.]), false, true, touch);
+    step(&mut ui, &mut shell, 0.7, None, false, false, touch);
+    assert!(!shell.drawer_open);
+    assert!(shell.tile_groups.can_go_back());
+    let second = shell.start_layout(shell.last_phone_rect, 31., 47.);
+    // The pager also lays out neighboring tiles just outside the viewport.
+    let leading = second.apps.iter().find(|(_, r, _)| r.x >= shell.last_phone_rect.x).unwrap();
+    assert_ne!(first.apps[0].0, leading.0);
+    assert!((first.apps[0].1.x - leading.1.x).abs() < 1.);
+    tap(&mut ui, &mut shell, "Groups", 1.);
+    assert!(shell.tile_groups.directory);
+    tap(&mut ui, &mut shell, &first.groups[0], 2.);
+    assert!(!shell.tile_groups.can_go_back());
+    tap(&mut ui, &mut shell, "Settings", 3.);
+    assert_eq!(shell.mode, ShellMode::Fullscreen(AppId::Settings));
+    step(&mut ui, &mut shell, 4., None, false, false, touch);
+    shell.go_home(4.1);
+    step(&mut ui, &mut shell, 5., None, false, false, touch);
+    tap(&mut ui, &mut shell, "All apps", 5.1);
+    assert!(shell.drawer_open);
+}
+
+#[test]
+fn windows_eight_grid_fits_landscape_and_preserves_phone_pins() {
+    let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+    let pins = shell.home_icons.clone();
+    shell.sys.shell_style = settings::ShellStyle::Windows8;
+    for (width, height) in [(360., 800.), (846., 411.), (1280., 720.)] {
+        let layout = shell.start_layout(Rect { x: 0., y: 0., width, height }, 31., 47.);
+        assert!(!layout.apps.is_empty());
+        for (_, cell, _) in layout.apps {
+            assert!(cell.y >= 31. && cell.y + cell.height <= height - 47.);
+            assert!(cell.height > 64. && cell.width > 64.);
+        }
+    }
+    assert_eq!(pins, shell.home_icons);
 }

@@ -5,6 +5,7 @@ pub enum ShellStyle {
     #[default]
     Android,
     WindowsPhone,
+    Windows8,
 }
 
 #[derive(Clone, Copy)]
@@ -12,6 +13,7 @@ pub struct ShellProfile {
     pub key: &'static str,
     pub label: &'static str,
     pub tiles: bool,
+    pub grouped_start: bool,
     pub app_list: bool,
     pub action_center: bool,
     pub phone_bars: bool,
@@ -20,7 +22,7 @@ pub struct ShellProfile {
 }
 
 impl ShellStyle {
-    pub const ALL: &'static [Self] = &[Self::Android, Self::WindowsPhone];
+    pub const ALL: &'static [Self] = &[Self::Android, Self::WindowsPhone, Self::Windows8];
 
     pub const fn profile(self) -> ShellProfile {
         match self {
@@ -28,16 +30,24 @@ impl ShellStyle {
                 key: "android",
                 label: "Android",
                 tiles: false,
+                grouped_start: false,
                 app_list: false,
                 action_center: false,
                 phone_bars: false,
                 phone_motion: false,
                 phone_settings: false,
             },
+            Self::Windows8 => ShellProfile {
+                key: "windows-8",
+                label: "Windows 8",
+                grouped_start: true,
+                ..Self::WindowsPhone.profile()
+            },
             Self::WindowsPhone => ShellProfile {
                 key: "windows-phone",
                 label: "Windows Phone",
                 tiles: true,
+                grouped_start: false,
                 app_list: true,
                 action_center: true,
                 phone_bars: true,

@@ -202,6 +202,7 @@ pub struct SettingsHostContext<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SettingsDialog {
+    SystemStyle,
     None,
     PrivateDns,
     DeviceName,
@@ -314,10 +315,10 @@ const SEARCH_INDEX: &[SearchIndexEntry] = &[
         target: || SettingsPage::Notifications,
     },
     SearchIndexEntry {
-        title: "Windows Phone style",
-        summary: Some("Metro home and notification center"),
+        title: "System style",
+        summary: Some("Android, Windows Phone and Windows 8"),
         breadcrumb: "Display",
-        keywords: "home launcher start screen metro tiles windows phone",
+        keywords: "home launcher start screen metro tiles windows phone windows 8 grouped android",
         target: || SettingsPage::Display,
     },
     SearchIndexEntry {
@@ -3165,16 +3166,10 @@ impl SettingsApp {
                     }
                     SettingsPage::Display => {
                         let style_row = Rect { x, y, width: w, height: 64.0 };
-                        let changed = if ShellStyle::ALL.len() == 2 {
-                            let mut enabled = sys.shell_style == ShellStyle::WindowsPhone;
-                            paint_pref_switch(f, id_base + 337, style_row, "Windows Phone style",
-                                Some("Start, apps, navigation and Settings"), &mut enabled, p)
-                        } else {
-                            paint_pref_row(f, id_base + 337, style_row, "System style",
-                                sys.shell_style.profile().label, p)
-                        };
-                        if changed {
-                            sys.shell_style = sys.shell_style.next();
+                        if paint_pref_row(f, id_base + 337, style_row, "System style",
+                            sys.shell_style.profile().label, p) {
+                            self.dialog = SettingsDialog::SystemStyle;
+                            self.dialog_start = now;
                         }
                         y += 66.0;
                         if sys.shell_style.profile().tiles {
@@ -4809,6 +4804,7 @@ impl SettingsApp {
 
         let card_w = (bounds.width - 40.0).min(340.0);
         let card_h = match self.dialog {
+            SettingsDialog::SystemStyle => 80. + ShellStyle::ALL.len() as f32 * 52.,
             SettingsDialog::PrivateDns => 348.0,
             SettingsDialog::DeviceName => if cfg!(target_arch = "wasm32") { 206.0 } else { 432.0 },
             SettingsDialog::ScreenTimeout => 364.0,
@@ -4836,6 +4832,26 @@ impl SettingsApp {
         f.paint_rect(card, 28.0, p.card_pure);
 
         match self.dialog {
+            SettingsDialog::SystemStyle => {
+                f.styled_text(Rect { x: card.x + 24., y: card.y + 18., width: card.width - 48., height: 32. },
+                    "System style", p.on_surface, text_style(21., 500, 0));
+                for (i, &style) in ShellStyle::ALL.iter().enumerate() {
+                    let row = Rect { x: card.x + 16., y: card.y + 60. + 52. * i as f32,
+                        width: card.width - 32., height: 52. };
+                    let label = style.profile().label;
+                    let response = f.target(id_base + 100 + i as u64, row, label, true, Role::Radio);
+                    f.state_layer(response, 0., p.on_surface);
+                    paint_radio(f, Rect { x: row.x + 8., y: row.y + 14., width: 24., height: 24. },
+                        sys.shell_style == style, p);
+                    f.styled_text(Rect { x: row.x + 44., width: row.width - 48., ..row },
+                        label, p.on_surface, text_style(17., 400, 0));
+                    if response.clicked {
+                        sys.shell_style = style;
+                        self.dialog_dismiss = Some(SelectionDismiss::fade_out(now, motion_scale));
+                        f.continuous(bounds);
+                    }
+                }
+            }
             SettingsDialog::DeviceName => {
                 action = self.render_device_name_dialog(f, id_base, card, p);
             }
