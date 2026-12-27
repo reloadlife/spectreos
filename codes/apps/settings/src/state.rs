@@ -509,7 +509,7 @@ pub struct SystemState {
     pub screen_timeout_idx: usize,
     pub nav_mode: NavMode,
     pub recents_animation: RecentsAnimation,
-    pub metro_launcher: bool,
+    pub shell_style: crate::ShellStyle,
     pub grid_idx: usize,
     pub themed_icons: bool,
     pub themed_drawer_icons: bool,
@@ -623,7 +623,7 @@ impl Default for SystemState {
             screen_timeout_idx: lock_cfg.timeout_idx,
             nav_mode: NavMode::Gestural,
             recents_animation: RecentsAnimation::Slide,
-            metro_launcher: false,
+            shell_style: crate::ShellStyle::default(),
             grid_idx: 0,
             themed_icons: true,
             themed_drawer_icons: false,
@@ -814,7 +814,7 @@ impl SystemState {
     pub fn settings_palette(&self) -> Palette {
         use bhoo::systems::metro::{BLACK, WHITE, BLUE, MUTED};
         let mut p = self.palette();
-        if self.metro_launcher {
+        if self.shell_style.profile().phone_settings {
             p.metro = true;
             p.settings_bg = if p.dark { BLACK } else { WHITE };
             p.on_surface = if p.dark { WHITE } else { BLACK };
@@ -906,6 +906,7 @@ impl SystemState {
                     "nav_mode={}\n",
                     "recents_animation={}\n",
                     "metro_launcher={}\n",
+                    "shell_style={}\n",
                     "clock_pos={}\n",
                     "double_tap_sleep={}\n",
                     "torch_power_longpress={}\n",
@@ -956,7 +957,8 @@ impl SystemState {
                 self.show_battery_pct,
                 nav_str,
                 self.recents_animation.label(),
-                self.metro_launcher,
+                self.shell_style == crate::ShellStyle::WindowsPhone,
+                self.shell_style.profile().key,
                 clock_str,
                 self.double_tap_sleep,
                 self.torch_power_longpress,
@@ -1047,7 +1049,16 @@ impl SystemState {
                         "notification_history_enabled" => self.notification_history_enabled = b,
                         "battery_saver" => self.battery_saver = b,
                         "show_battery_pct" => self.show_battery_pct = b,
-                        "metro_launcher" => self.metro_launcher = b,
+                        "metro_launcher" => self.shell_style = if b {
+                            crate::ShellStyle::WindowsPhone
+                        } else {
+                            crate::ShellStyle::Android
+                        },
+                        "shell_style" => {
+                            if let Some(style) = crate::ShellStyle::from_key(v) {
+                                self.shell_style = style;
+                            }
+                        }
                         "recents_cube" if b => self.recents_animation = RecentsAnimation::Cube,
                         "recents_animation" => {
                             self.recents_animation = match v {
@@ -1790,6 +1801,8 @@ mod tests {
             std::env::set_var("XDG_CONFIG_HOME", &tmp);
         }
         let mut st = SystemState::default();
+        st.shell_style = crate::ShellStyle::WindowsPhone;
+        st.nav_mode = NavMode::ThreeButton;
         st.shiraz_enabled = true;
         st.shiraz_prewarm_memory = false;
         st.shiraz_aot_enabled = true;
@@ -1800,6 +1813,8 @@ mod tests {
 
         let mut loaded = SystemState::default();
         loaded.load_persisted_settings();
+        assert_eq!(loaded.shell_style, crate::ShellStyle::WindowsPhone);
+        assert_eq!(loaded.nav_mode, NavMode::ThreeButton);
         assert!(loaded.shiraz_enabled);
         assert!(!loaded.shiraz_prewarm_memory);
         assert!(loaded.shiraz_aot_enabled);
@@ -1815,6 +1830,13 @@ mod tests {
         loaded.load_persisted_settings();
         assert_eq!(loaded.emoji_font, None);
 
+        let path = tmp.join("wisp/settings.conf");
+        std::fs::write(&path, "metro_launcher=false\n").unwrap();
+        loaded.load_persisted_settings();
+        assert_eq!(loaded.shell_style, crate::ShellStyle::Android);
+        std::fs::write(&path, "metro_launcher=true\n").unwrap();
+        loaded.load_persisted_settings();
+        assert_eq!(loaded.shell_style, crate::ShellStyle::WindowsPhone);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

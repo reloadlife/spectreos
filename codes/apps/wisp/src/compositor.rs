@@ -2960,10 +2960,7 @@ impl WispCompositorState {
             .is_some_and(|r| r.contains([pos.x as f32, pos.y as f32]));
         let on_edge_back =
             pos.x <= EDGE_BACK_STRIP || pos.x >= (logical_w as f64 - EDGE_BACK_STRIP);
-        let nav_touch_height = match self.shell.sys.nav_mode {
-            crate::NavMode::Gestural => 34.0,
-            crate::NavMode::ThreeButton => self.shell.nav_bar_height(),
-        };
+        let nav_touch_height = self.shell.nav_touch_height();
         let in_app_region = !on_heads_up
             && !on_edge_back
             && !on_status_bar
@@ -3384,7 +3381,7 @@ impl WispCompositorState {
         let t_ui = Instant::now();
         let mut cursor_time = self.last_anim_time;
         let frame_now = self.next_frame_time();
-        let nav_mode = self.shell.sys.nav_mode;
+        let nav_height = self.shell.nav_bar_height();
         let shell = &mut self.shell;
         let compose_body = &mut self.compose_body;
         let mut had_edge = false;
@@ -3457,7 +3454,7 @@ impl WispCompositorState {
         if self.shell.notification_shade_visible() {
             self.cancel_wayland_touches();
         }
-        if nav_mode != self.shell.sys.nav_mode {
+        if nav_height != self.shell.nav_bar_height() {
             self.reconfigure_wayland_viewport();
         }
         for eff in self.shell.drain_haptics() {

@@ -3263,7 +3263,7 @@ fn opening_drawer_interrupts_app_close() {
 fn metro_home_opens_notifications_drawer_and_settings_from_touch() {
     let mut ui = Ui::default();
     let mut demo = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
-    demo.sys.metro_launcher = true;
+    demo.sys.shell_style = settings::ShellStyle::WindowsPhone;
     let touch = PointerKind::Touch;
     let tap = |ui: &mut Ui, demo: &mut LauncherDemo, when, point| {
         step(ui, demo, when, Some(point), true, false, touch);
@@ -3298,7 +3298,7 @@ fn metro_home_opens_notifications_drawer_and_settings_from_touch() {
 fn metro_action_center_uses_pinned_actions_and_real_notification_targets() {
     let mut ui = Ui::default();
     let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
-    shell.sys.metro_launcher = true;
+    shell.sys.shell_style = settings::ShellStyle::WindowsPhone;
     shell.shade_stage = 1;
     shell.shade_anim.snap(1.0);
     shell.qs_tiles.retain(|kind| *kind != QsTileKind::Dnd);
@@ -3338,7 +3338,7 @@ fn metro_action_center_uses_pinned_actions_and_real_notification_targets() {
 fn metro_pull_tracks_finger_and_notification_opens_app() {
     let mut ui = Ui::default();
     let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
-    shell.sys.metro_launcher = true;
+    shell.sys.shell_style = settings::ShellStyle::WindowsPhone;
     let touch = PointerKind::Touch;
     step(&mut ui, &mut shell, 0.0, None, false, false, touch);
     step(&mut ui, &mut shell, 0.1, Some([200., 10.]), true, false, touch);
@@ -3358,7 +3358,7 @@ fn metro_pull_tracks_finger_and_notification_opens_app() {
 fn metro_list_launch_settings_navigation_and_return() {
     let mut ui = Ui::default();
     let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
-    shell.sys.metro_launcher = true;
+    shell.sys.shell_style = settings::ShellStyle::WindowsPhone;
     shell.drawer_open = true;
     shell.drawer_anim.snap(1.);
     let touch = PointerKind::Touch;
@@ -3379,14 +3379,14 @@ fn metro_list_launch_settings_navigation_and_return() {
     assert_eq!(shell.mode, ShellMode::Fullscreen(AppId::Settings));
     step(&mut ui, &mut shell, 0.45, None, false, false, touch);
     assert!(matches!(shell.app_transition, AppTransition::Opening { duration, .. }
-        if duration == metro_launch::OPEN_SECONDS));
-    step(&mut ui, &mut shell, 0.9, None, false, false, touch);
-    tap(&mut ui, &mut shell, "Network & internet", 1.);
-    step(&mut ui, &mut shell, 1.15, None, false, false, touch);
-    step(&mut ui, &mut shell, 1.4, None, false, false, touch);
+        if duration == metro_launch::SETTINGS_SECONDS));
+    step(&mut ui, &mut shell, 1.2, None, false, false, touch);
+    tap(&mut ui, &mut shell, "Network & internet", 1.25);
+    step(&mut ui, &mut shell, 1.35, None, false, false, touch);
+    step(&mut ui, &mut shell, 1.6, None, false, false, touch);
     assert_eq!(shell.settings_app.current_page(), settings::SettingsPage::Network);
-    tap(&mut ui, &mut shell, "Navigate up", 1.5);
-    step(&mut ui, &mut shell, 1.9, None, false, false, touch);
+    tap(&mut ui, &mut shell, "Navigate up", 1.65);
+    step(&mut ui, &mut shell, 1.99, None, false, false, touch);
     tap(&mut ui, &mut shell, "Search settings", 2.);
     step(&mut ui, &mut shell, 2.4, None, false, false, touch);
     assert_eq!(shell.settings_app.current_page(), settings::SettingsPage::Search);
@@ -3399,4 +3399,91 @@ fn metro_list_launch_settings_navigation_and_return() {
     step(&mut ui, &mut shell, 4., None, false, false, touch);
     assert!(matches!(shell.app_transition, AppTransition::None));
     assert_eq!(shell.mode, ShellMode::Home);
+}
+
+#[test]
+fn phone_navigation_returns_searches_and_preserves_android_mode() {
+    let mut ui = Ui::default();
+    let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+    shell.sys.nav_mode = NavMode::Gestural;
+    shell.sys.shell_style = settings::ShellStyle::WindowsPhone;
+    let touch = PointerKind::Touch;
+    let tap = |ui: &mut Ui, shell: &mut LauncherDemo, x, time| {
+        step(ui, shell, time, Some([x, 815.]), true, false, touch);
+        step(ui, shell, time + 0.05, Some([x, 815.]), false, true, touch);
+    };
+    assert_eq!(shell.nav_touch_height(), 47.);
+    shell.set_capture_preset("settings_display");
+    step(&mut ui, &mut shell, 0., None, false, false, touch);
+    for label in ["Back", "Start", "Search"] {
+        assert!(ui.semantics().iter().any(|node| node.label.as_ref() == label && node.bounds.y == 799.));
+    }
+    tap(&mut ui, &mut shell, 80., 0.1);
+    assert_eq!(shell.settings_app.current_page(), settings::SettingsPage::Home);
+    tap(&mut ui, &mut shell, 200., 0.6);
+    assert_eq!(shell.mode, ShellMode::Home);
+    step(&mut ui, &mut shell, 1.4, None, false, false, touch);
+    tap(&mut ui, &mut shell, 340., 1.5);
+    step(&mut ui, &mut shell, 1.9, None, false, false, touch);
+    assert!(shell.drawer_open);
+    assert_eq!(shell.ime_target, Some(ID_DRAWER_SEARCH));
+    shell.go_home(2.);
+    shell.sys.shell_style = settings::ShellStyle::Android;
+    assert_eq!(shell.nav_bar_height(), 24.);
+    assert_eq!(shell.nav_touch_height(), 34.);
+    step(&mut ui, &mut shell, 2.5, None, false, false, touch);
+    assert!(ui.semantics().iter().any(|node| node.label.as_ref() == "Home gesture"));
+}
+
+#[test]
+fn phone_tile_page_and_return_use_projective_frames_with_fixed_navigation() {
+    let mut ui = Ui::default();
+    let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+    shell.sys.shell_style = settings::ShellStyle::WindowsPhone;
+    let bounds = Rect { x: 0., y: 0., width: 411., height: 846. };
+    let mut check = |shell: &mut LauncherDemo, time| {
+        let input = Input { time, ..Default::default() };
+        let commands = ui.frame(input, bounds, 0., |f| {
+            shell.show(f, bounds.width, bounds.height, input, &mut String::new());
+        });
+        assert!(commands.iter().any(|cmd| matches!(cmd, bhoo::DrawCommand::PushProjective { .. })), "at {time}");
+        assert!(ui.semantics().iter().any(|n| n.label.as_ref() == "Start" && n.bounds.y == 799.));
+    };
+    shell.open_app(AppId::Settings, 0.);
+    check(&mut shell, 0.11);
+    check(&mut shell, 0.54);
+    shell.go_home(1.);
+    check(&mut shell, 1.08);
+    check(&mut shell, 1.35);
+    shell.open_app(AppId::Clock, 2.);
+    check(&mut shell, 2.5);
+}
+
+#[test]
+fn metro_back_hold_switches_tasks_and_list_swipes_both_ways() {
+    let mut ui = Ui::default();
+    let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+    shell.sys.shell_style = settings::ShellStyle::WindowsPhone;
+    let touch = PointerKind::Touch;
+    step(&mut ui, &mut shell, 0., None, false, false, touch);
+    for (time, start, end, open) in [(0.1, 350., 50., true), (0.8, 50., 350., false)] {
+        step(&mut ui, &mut shell, time, Some([start, 350.]), true, false, touch);
+        step(&mut ui, &mut shell, time + 0.1, Some([end, 350.]), false, false, touch);
+        step(&mut ui, &mut shell, time + 0.15, Some([end, 350.]), false, true, touch);
+        step(&mut ui, &mut shell, time + 0.6, None, false, false, touch);
+        assert_eq!(shell.drawer_open, open);
+    }
+    shell.open_app(AppId::Settings, 1.5);
+    step(&mut ui, &mut shell, 2.5, None, false, false, touch);
+    let point = Some([70., 820.]);
+    step(&mut ui, &mut shell, 2.6, point, true, false, touch);
+    step(&mut ui, &mut shell, 3.2, point, false, false, touch);
+    step(&mut ui, &mut shell, 3.3, point, false, true, touch);
+    step(&mut ui, &mut shell, 4., None, false, false, touch);
+    assert_eq!(shell.mode, ShellMode::Overview);
+    let target = ui.semantics().iter().find(|node| node.label.as_ref() == "Resume Settings").unwrap().bounds;
+    let center = Some([target.x + target.width / 2., target.y + target.height / 2.]);
+    step(&mut ui, &mut shell, 4.1, center, true, false, touch);
+    step(&mut ui, &mut shell, 4.2, center, false, true, touch);
+    assert_eq!(shell.mode, ShellMode::Fullscreen(AppId::Settings));
 }

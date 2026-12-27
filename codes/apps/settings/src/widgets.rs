@@ -258,6 +258,14 @@ pub fn paint_pref_row(
         height: bounds.height,
     };
     f.preference_row_at(id, full, title, Role::ListItem, p.on_surface, |f, _| {
+        if p.metro && full.height >= 54. && title.chars().count() as f32 * 13. < bounds.width {
+            use bhoo::systems::metro::{Phone, controls::Plane, wp8};
+            let mut ui = Phone::new(p.primary);
+            let plane = if p.dark { Plane::Dark } else { Plane::Light };
+            wp8::settings_row(&mut ui, full, title, summary, plane, ());
+            f.replay_paint(&ui.commands);
+            return;
+        }
         f.styled_text(
             Rect {
                 x: bounds.x + 6.0,

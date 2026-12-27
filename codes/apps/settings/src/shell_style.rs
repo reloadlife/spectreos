@@ -1,0 +1,80 @@
+//! Shared shell presets. A new style can reuse existing surfaces independently.
+//! Add it to ALL and profile(), keeping its persisted key stable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShellStyle {
+    #[default]
+    Android,
+    WindowsPhone,
+}
+
+#[derive(Clone, Copy)]
+pub struct ShellProfile {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub tiles: bool,
+    pub app_list: bool,
+    pub action_center: bool,
+    pub phone_bars: bool,
+    pub phone_motion: bool,
+    pub phone_settings: bool,
+}
+
+impl ShellStyle {
+    pub const ALL: &'static [Self] = &[Self::Android, Self::WindowsPhone];
+
+    pub const fn profile(self) -> ShellProfile {
+        match self {
+            Self::Android => ShellProfile {
+                key: "android",
+                label: "Android",
+                tiles: false,
+                app_list: false,
+                action_center: false,
+                phone_bars: false,
+                phone_motion: false,
+                phone_settings: false,
+            },
+            Self::WindowsPhone => ShellProfile {
+                key: "windows-phone",
+                label: "Windows Phone",
+                tiles: true,
+                app_list: true,
+                action_center: true,
+                phone_bars: true,
+                phone_motion: true,
+                phone_settings: true,
+            },
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|style| style.profile().key == key)
+    }
+
+    pub fn next(self) -> Self {
+        let index = Self::ALL
+            .iter()
+            .position(|style| *style == self)
+            .unwrap_or_default();
+        Self::ALL[(index + 1) % Self::ALL.len()]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn presets_round_trip_and_cycle() {
+        let mut style = ShellStyle::default();
+        for &expected in ShellStyle::ALL {
+            assert_eq!(style, expected);
+            assert_eq!(ShellStyle::from_key(style.profile().key), Some(style));
+            style = style.next();
+        }
+        assert_eq!(style, ShellStyle::default());
+        assert_eq!(ShellStyle::from_key("unknown"), None);
+    }
+}

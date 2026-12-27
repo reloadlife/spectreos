@@ -1,5 +1,5 @@
 use super::*;
-use bhoo::systems::metro::{self, Grid, Phone, Span, motion};
+use bhoo::systems::metro::{self, Phone, Span, motion, wp8};
 
 const TILE_ID: u64 = LAUNCHER_ID + 30_000;
 
@@ -9,8 +9,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         let x = phone.x + (phone.width - width) * 0.5;
         let y = phone.y + status + 112.0;
         let bottom = phone.y + phone.height - nav - 12.0;
-        let grid = Grid { width, gap: 8.0 };
-        let row_height = grid.at(0, 0, Span::Square).height;
+        let grid = wp8::StartGrid {
+            area: metro::rect(x, y, width, (bottom - y).max(0.)),
+            gap: 8.,
+        };
         let mut apps = vec![HomeApp::Builtin(AppId::Settings)];
         for app in self
             .home_dock
@@ -32,27 +34,19 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 }
             }
         }
-        // Tiles use a shorter aspect ratio on wide screens and a single compact row
-        // when there isn't space for a square beneath the launcher controls.
-        let step = (row_height + grid.gap).min(124.0);
-        let rows = ((bottom - y + grid.gap) / step).floor().max(1.0) as usize;
+        let cells = grid.pack(apps.iter().enumerate().map(|(index, _)| {
+            if index == 0 || index % 5 == 0 {
+                Span::Square
+            } else {
+                Span::Small
+            }
+        }));
         apps.into_iter()
-            .take(rows * 3)
-            .enumerate()
-            .map(|(index, app)| {
-                let cell = grid.at(index % 3 * 2, 0, Span::Square);
-                let top = y + (index / 3) as f32 * step;
-                (
-                    app,
-                    Rect {
-                        x: x + cell.x,
-                        y: top,
-                        width: cell.width.max(0.0),
-                        height: (step - grid.gap).min(bottom - top).max(0.0),
-                    },
-                )
+            .zip(cells)
+            .filter_map(|(app, mut cell)| {
+                cell.height = cell.height.min(bottom - cell.y);
+                (cell.height >= 48. && cell.width >= 32.).then_some((app, cell))
             })
-            .filter(|(_, rect)| rect.height >= 40.0 && rect.width >= 32.0)
             .collect()
     }
 
@@ -66,8 +60,8 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         alpha: f32,
     ) {
         let palette = self.sys.palette();
-        let backdrop = Color(24, 28, 40, 255);
-        let tile_color = Color(53, 65, 110, 255);
+        let backdrop = metro::BLACK;
+        let tile_color = metro::BLUE;
         let width = (phone.width - 32.0).clamp(0.0, 620.0);
         let x = phone.x + (phone.width - width) * 0.5;
         let y = phone.y + status;
@@ -90,10 +84,29 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             | AppTransition::ClosingDesktop {
                 start, duration, ..
             } => (
-                Some(((now - start) / duration).clamp(0.0, 1.0) as f32 * motion::START_RETURN_MS),
+                Some(((now - start) / duration).clamp(0.0, 1.0) as f32 * wp8::RETURN_END),
                 true,
             ),
             AppTransition::None => (None, false),
+        };
+        let view = metro::rect(
+            phone.x,
+            y,
+            phone.width,
+            (phone.height - status - nav).max(1.),
+        );
+        let settings = matches!(
+            self.app_transition,
+            AppTransition::Opening {
+                app: AppId::Settings,
+                ..
+            }
+        );
+        let turn = |cell, selected| match age {
+            Some(ms) if animate && returning => wp8::arrival(ms, view, cell),
+            Some(ms) if animate && settings => wp8::departure81(ms, view, cell, selected),
+            Some(ms) if animate => wp8::departure(ms, view, cell, selected),
+            _ => 0.,
         };
         let drawer = self.drawer_anim.value.clamp(0.0, 1.0);
         if alpha < 1.0 {
@@ -107,7 +120,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             let mut ui = Phone::<()>::new(tile_color);
             ui.text(
                 metro::rect(x, y + 2.0, width, 36.0),
-                "Home",
+                "Start",
                 30.0,
                 metro::WHITE,
                 0,
@@ -174,7 +187,15 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 }
             });
             ui.button(all_apps_rect, "All apps", ());
-            f.replay_paint(&ui.commands);
+            let header = metro::rect(x, y, width, 108.);
+            let angle = turn(header, false);
+            if angle > 0. {
+                super::metro_launch::project(f, wp8::LaunchPlane::tile(view, angle), header, |f| {
+                    f.replay_paint(&ui.commands)
+                });
+            } else {
+                f.replay_paint(&ui.commands);
+            }
             if f.target(
                 TILE_ID,
                 notifications_rect,
@@ -203,29 +224,19 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 let name = self.home_shortcut_name(&app).to_owned();
                 let response =
                     f.target(TILE_ID + 2 + index as u64, rect, &name, true, Role::Button);
-                let pose = if animate {
-                    if let Some(age) = age {
-                        let fraction = ((rect.y - phone.y) / phone.height.max(1.0)).clamp(0.0, 1.0);
-                        motion::tile_wave(age, fraction, returning, selected)
-                    } else if response.pressed {
-                        motion::tile_press(1.0)
-                    } else {
-                        motion::Pose::default()
-                    }
-                } else {
-                    motion::Pose::default()
-                };
-                let transformed = pose.x != 0.0 || pose.y != 0.0 || pose.scale != 1.0;
-                if transformed {
-                    f.push_transform(
-                        [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5],
-                        [pose.x, pose.y],
-                        [pose.scale; 2],
-                        0.0,
-                    );
+                let angle = turn(rect, selected);
+                if angle >= 1. {
+                    continue;
                 }
-                if pose.alpha < 1.0 {
-                    f.push_layer(rect, pose.alpha.max(0.0));
+                let pressed = animate && response.pressed && age.is_none();
+                if angle > 0. || pressed {
+                    ui.begin_frame(tile_color);
+                    if pressed {
+                        ui.begin_pose(rect, motion::tile_press(1.));
+                    } else {
+                        wp8::LaunchPlane::tile(view, angle).begin(&mut ui, rect);
+                    }
+                    f.replay_paint(&ui.commands);
                 }
                 f.paint_rect(rect, 0.0, tile_color);
                 let size = (rect.height * 0.40).min(rect.width * 0.44).min(42.0);
@@ -248,10 +259,8 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                     0,
                 );
                 f.replay_paint(&ui.commands);
-                if pose.alpha < 1.0 {
+                if angle > 0. || pressed {
                     f.pop_layer();
-                }
-                if transformed {
                     f.pop_transform();
                 }
                 if response.clicked {

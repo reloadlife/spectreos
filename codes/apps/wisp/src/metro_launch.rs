@@ -1,9 +1,30 @@
 use super::*;
-use bhoo::systems::metro::{BLACK, motion};
+use bhoo::systems::metro::{
+    BLACK, Phone,
+    wp8::{self, LaunchPlane, Phase, Transition},
+};
 
-// The last Start row disappears at frame 16. Let the app overlap the departing rows.
-pub(super) const OPEN_SECONDS: f64 = 0.52;
-pub(super) const RETURN_SECONDS: f64 = motion::START_RETURN_MS as f64 / 1000.;
+pub(super) const OPEN_SECONDS: f64 = wp8::LAUNCH_END as f64 / 1000.;
+pub(super) const SETTINGS_SECONDS: f64 = wp8::END81 as f64 / 1000.;
+pub(super) const RETURN_SECONDS: f64 = wp8::RETURN_END as f64 / 1000.;
+
+// LaunchPlane emits exactly one transform and layer. Keep the system strips outside both.
+pub(super) fn project(
+    f: &mut Frame<'_>,
+    plane: LaunchPlane,
+    area: Rect,
+    draw: impl FnOnce(&mut Frame<'_>),
+) {
+    if plane.bounds(area).is_none() {
+        return;
+    }
+    let mut ui = Phone::<()>::new(BLACK);
+    plane.begin(&mut ui, area);
+    f.replay_paint(&ui.commands);
+    draw(f);
+    f.pop_layer();
+    f.pop_transform();
+}
 
 impl<E: EmbeddedApps> LauncherDemo<E> {
     #[allow(clippy::too_many_arguments)]
@@ -18,31 +39,51 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         now: f64,
         text: &mut String,
     ) {
-        let age = progress * OPEN_SECONDS as f32 * 1000.;
-        let pose = if f.reduced_motion() {
-            motion::Pose::default()
-        } else if from_shade {
-            motion::app_entry(progress * 300.)
+        let settings = matches!(target, LaunchTarget::Builtin(AppId::Settings));
+        let transition = if settings {
+            Transition::Staggered
         } else {
-            motion::app_entry(age - 115.)
+            Transition::Classic
+        };
+        let age = progress * transition.duration();
+        let phase = if from_shade {
+            Phase::Plane(LaunchPlane::tile(
+                app_rect,
+                wp8::turn81(progress * wp8::ENTRY81),
+            ))
+        } else {
+            transition.sample(app_rect, age, !settings, f.reduced_motion())
         };
         f.without_input(true, |f| {
             if !from_shade {
                 f.paint_rect(phone, 0., BLACK);
-                if pose.alpha < 1. {
+            }
+            match phase {
+                Phase::Tiles => {
                     let status = app_rect.y - phone.y;
                     let nav = phone.height - status - app_rect.height;
                     self.render_home_layer(f, phone, status, nav, None, now, text, None);
-                    f.paint_rect(phone, 0., BLACK.opacity((age / 240.).clamp(0., 1.)));
                 }
-            }
-            if pose.alpha > 0.001 {
-                let center = [phone.x + phone.width * 0.5, phone.y + phone.height * 0.5];
-                f.push_transform(center, [0.; 2], [pose.scale; 2], 0.);
-                f.push_layer(phone, pose.alpha);
-                self.paint_launch_content(f, target, phone, app_rect, text);
-                f.pop_layer();
-                f.pop_transform();
+                Phase::Gap => {}
+                Phase::Plane(plane) => project(f, plane, app_rect, |f| {
+                    self.paint_launch_content(f, target, phone, app_rect, text);
+                }),
+                Phase::Bands(elapsed)
+                    if self.settings_app.current_page() == settings::SettingsPage::Home =>
+                {
+                    self.settings_app.set_phone_entrance(Some(elapsed));
+                    self.paint_launch_content(f, target, phone, app_rect, text);
+                    self.settings_app.set_phone_entrance(None);
+                }
+                Phase::Bands(elapsed) => project(
+                    f,
+                    LaunchPlane::tile(app_rect, wp8::turn81(elapsed)),
+                    app_rect,
+                    |f| {
+                        self.paint_launch_content(f, target, phone, app_rect, text);
+                    },
+                ),
+                _ => self.paint_launch_content(f, target, phone, app_rect, text),
             }
         });
     }
@@ -60,37 +101,39 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
     ) {
         let status = app_rect.y - phone.y;
         let nav = phone.height - status - app_rect.height;
-        let pose = motion::app_exit(progress * motion::START_RETURN_MS);
+        let age = progress * wp8::RETURN_END;
         f.without_input(true, |f| {
             self.render_home_layer(f, phone, status, nav, None, now, text, None);
-            if pose.alpha <= 0.001 || f.reduced_motion() {
+            let Phase::Returning(turn) =
+                Transition::Return.sample(app_rect, age, true, f.reduced_motion())
+            else {
                 return;
-            }
-            let center = [phone.x + phone.width * 0.5, phone.y + phone.height * 0.5];
-            f.push_layer(phone, pose.alpha);
-            f.push_transform(center, [0.; 2], [pose.scale; 2], 0.);
-            match target {
-                LaunchTarget::Builtin(app) => {
-                    self.paint_overview_app(f, app, phone, app_rect, phone, 0., text)
-                }
-                LaunchTarget::Desktop(idx) => {
-                    let frame = self
-                        .wayland_task_frame(TaskEntry::Desktop(idx))
-                        .or_else(|| {
-                            let entry = self.desktop_registry.apps.get(idx)?;
-                            self.wayland_exit_frame
-                                .as_ref()
-                                .and_then(|(id, frame)| (id == &entry.id).then_some(frame))
-                        });
-                    if let Some(frame) = frame {
-                        self.paint_wayland_window_frame(f, phone, app_rect, frame);
-                    } else {
-                        self.paint_desktop_launch_splash(f, idx, phone);
+            };
+            project(
+                f,
+                LaunchPlane::app(app_rect, turn),
+                app_rect,
+                |f| match target {
+                    LaunchTarget::Builtin(app) => {
+                        self.paint_overview_app(f, app, phone, app_rect, phone, 0., text)
                     }
-                }
-            }
-            f.pop_transform();
-            f.pop_layer();
+                    LaunchTarget::Desktop(idx) => {
+                        let frame =
+                            self.wayland_task_frame(TaskEntry::Desktop(idx))
+                                .or_else(|| {
+                                    let entry = self.desktop_registry.apps.get(idx)?;
+                                    self.wayland_exit_frame
+                                        .as_ref()
+                                        .and_then(|(id, frame)| (id == &entry.id).then_some(frame))
+                                });
+                        if let Some(frame) = frame {
+                            self.paint_wayland_window_frame(f, phone, app_rect, frame);
+                        } else {
+                            self.paint_desktop_launch_splash(f, idx, phone);
+                        }
+                    }
+                },
+            );
         });
     }
 }

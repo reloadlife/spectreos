@@ -9,6 +9,8 @@ pub mod default_apps;
 pub mod emoji_font;
 pub mod keypad;
 pub mod state;
+mod shell_style;
+pub use shell_style::{ShellStyle, ShellProfile};
 pub mod widgets;
 mod wifi;
 pub mod wifi_service;
@@ -509,6 +511,7 @@ pub struct SettingsListPerf {
 }
 
 pub struct SettingsApp {
+    phone_entrance: Option<f32>,
     time_zones: time_zone::TimeZones,
     zone_page_active: bool,
     system_monitor: system_monitor::Monitor,
@@ -560,6 +563,7 @@ pub struct SettingsApp {
 impl Default for SettingsApp {
     fn default() -> Self {
         Self {
+            phone_entrance: None,
             time_zones: Default::default(),
             zone_page_active: false,
             system_monitor: Default::default(),
@@ -628,6 +632,11 @@ const ANIM_LABELS: &[&str] = &[
     "Animation scale 10x",
 ];
 impl SettingsApp {
+    /// Time since the shell finished folding the Start tiles, in milliseconds.
+    pub fn set_phone_entrance(&mut self, elapsed: Option<f32>) {
+        self.phone_entrance = elapsed;
+    }
+
     /// The app drawer opens Android app management as its own root window.
     pub fn shiraz_manager() -> Self {
         Self {
@@ -1273,7 +1282,7 @@ impl SettingsApp {
         now: f64,
         scroll_override: Option<f32>,
     ) -> SettingsAction {
-        let title_travel = if p.metro { 66.0 } else { 88.0 };
+        let title_travel = 88.0;
         let row_h = if p.metro { 66.0 } else { 74.0 };
         let top_list_y = title_travel + 72.0;
 
@@ -1413,13 +1422,14 @@ impl SettingsApp {
                     f.state_layer(r, 0.0, p.on_surface);
 
                     if p.metro {
-                        use bhoo::systems::metro::rect;
-                        let x = row.x + 16.;
-                        let width = row.width - 32.;
-                        f.styled_text(rect(x, ry + 2., width, 34.), &title.to_lowercase(),
-                            p.on_surface, text_style(25., 300, 0));
-                        f.styled_text(rect(x, ry + 36., width, 21.), sub,
-                            p.on_surface_variant, text_style(14., 400, 0));
+                        use bhoo::systems::metro::{Phone, controls::Plane, wp8};
+                        let mut ui = Phone::new(p.primary);
+                        let plane = if p.dark { Plane::Dark } else { Plane::Light };
+                        let elapsed = self.phone_entrance.unwrap_or(wp8::END81);
+                        wp8::entrance_band(&mut ui, bounds, row, elapsed, i + 1, |ui| {
+                            wp8::settings_row(ui, row, &title.to_lowercase(), sub, plane, ());
+                        });
+                        f.replay_paint(&ui.commands);
                     } else {
                         // High-res 96x96 Material Symbols icon inside authentic Android 13 circular badge
                         let badge = Rect {
@@ -1490,23 +1500,6 @@ impl SettingsApp {
             0.0,
             p.settings_bg,
         );
-        let title_alpha = 1.0 - smoothstep(0.15, 0.78, collapse);
-        if title_alpha > 0.01 {
-            f.within(bounds, |f| {
-                f.styled_text(
-                    Rect {
-                        x: bounds.x + if p.metro { 16. } else { 22. },
-                        y: bounds.y + (if p.metro { 13. } else { 36. }) - scroll_y,
-                        width: bounds.width - 44.0,
-                        height: 46.0,
-                    },
-                    if p.metro { "settings" } else { "Settings" },
-                    p.on_surface.opacity(title_alpha),
-                    if p.metro { text_style(42., 300, 0) } else { text_style(34., 400, 0) },
-                );
-            });
-        }
-
         let search_r = Rect {
             x: bounds.x + 16.0,
             y: search_y,
@@ -1514,30 +1507,65 @@ impl SettingsApp {
             height: 52.0,
         };
         let r_search = f.target(id_base + 1, search_r, "Search settings", true, Role::Button);
-        let radius = if p.metro { 0. } else { 26. };
-        f.paint_rect(search_r, radius, p.card_pure);
-        f.state_layer(r_search, radius, p.on_surface);
-        f.paint_system_icon(
-            Rect {
-                x: search_r.x + 16.0,
-                y: search_r.y + 15.0,
-                width: 22.0,
-                height: 22.0,
-            },
-            SystemIcon::Search,
-            p.on_surface,
-        );
-        f.styled_text(
-            Rect {
-                x: search_r.x + 50.0,
-                y: search_r.y + 4.0,
-                width: search_r.width - 66.0,
-                height: 44.0,
-            },
-            "Search settings",
-            p.on_surface_variant,
-            text_style(16.0, 400, 0),
-        );
+        if p.metro {
+            use bhoo::systems::metro::{Phone, Symbol, controls::Plane, rect, wp8};
+            let mut ui = Phone::<()>::new(p.primary);
+            let plane = if p.dark { Plane::Dark } else { Plane::Light };
+            let header = rect(bounds.x, bounds.y, bounds.width, top_list_y);
+            let elapsed = self.phone_entrance.unwrap_or(wp8::END81);
+            wp8::entrance_band(&mut ui, bounds, header, elapsed, 0, |ui| {
+                let view = Rect { y: bounds.y - scroll_y, ..bounds };
+                wp8::PageLayout::new(view, title_travel, 0.).heading(ui, "SETTINGS", "system", plane);
+                ui.fill(search_r, p.card_pure);
+                ui.symbol(rect(search_r.x + 14., search_r.y + 15., 22., 22.), Symbol::Icon(SystemIcon::Search), plane.ink());
+                ui.text(rect(search_r.x + 48., search_r.y, search_r.width - 54., search_r.height),
+                    "Search settings", 16., plane.muted(), 0);
+            });
+            f.replay_paint(&ui.commands);
+        } else {
+            let title_alpha = 1.0 - smoothstep(0.15, 0.78, collapse);
+            if title_alpha > 0.01 {
+                f.within(bounds, |f| {
+                    f.styled_text(
+                        Rect {
+                            x: bounds.x + 22.,
+                            y: bounds.y + 36. - scroll_y,
+                            width: bounds.width - 44.0,
+                            height: 46.0,
+                        },
+                        "Settings",
+                        p.on_surface.opacity(title_alpha),
+                        text_style(34., 400, 0),
+                    );
+                });
+            }
+
+            let radius = 26.;
+            f.paint_rect(search_r, radius, p.card_pure);
+            f.state_layer(r_search, radius, p.on_surface);
+            f.paint_system_icon(
+                Rect {
+                    x: search_r.x + 16.0,
+                    y: search_r.y + 15.0,
+                    width: 22.0,
+                    height: 22.0,
+                },
+                SystemIcon::Search,
+                p.on_surface,
+            );
+            f.styled_text(
+                Rect {
+                    x: search_r.x + 50.0,
+                    y: search_r.y + 4.0,
+                    width: search_r.width - 66.0,
+                    height: 44.0,
+                },
+                "Search settings",
+                p.on_surface_variant,
+                text_style(16.0, 400, 0),
+            );
+
+        }
 
         if r_search.clicked {
             self.open_search(now);
@@ -3087,11 +3115,18 @@ impl SettingsApp {
                         paint_pref_switch(f, id_base + 325, Rect { x, y, width: w, height: 60.0 }, "Do Not Disturb", Some(if sys.dnd_enabled { "On" } else { "Off" }), &mut sys.dnd_enabled, p);
                     }
                     SettingsPage::Display => {
-                        paint_pref_switch(
-                            f, id_base + 337, Rect { x, y, width: w, height: 64.0 },
-                            "Windows Phone style", Some("Metro home and notification center"),
-                            &mut sys.metro_launcher, p,
-                        );
+                        let style_row = Rect { x, y, width: w, height: 64.0 };
+                        let changed = if ShellStyle::ALL.len() == 2 {
+                            let mut enabled = sys.shell_style == ShellStyle::WindowsPhone;
+                            paint_pref_switch(f, id_base + 337, style_row, "Windows Phone style",
+                                Some("Start, apps, navigation and Settings"), &mut enabled, p)
+                        } else {
+                            paint_pref_row(f, id_base + 337, style_row, "System style",
+                                sys.shell_style.profile().label, p)
+                        };
+                        if changed {
+                            sys.shell_style = sys.shell_style.next();
+                        }
                         y += 66.0;
                         f.paint_system_icon(Rect { x: x + 6.0, y: y + 1.0, width: 20.0, height: 20.0 }, SystemIcon::Sun, p.primary);
                         f.styled_text(Rect { x: x + 34.0, y, width: w - 88.0, height: 22.0 }, "Brightness level", p.on_surface, text_style(15.0, 500, 0));
@@ -4164,6 +4199,7 @@ impl SettingsApp {
                     }
                     SettingsPage::Gestures => {
                         let nav_lbl = match sys.nav_mode {
+                            _ if sys.shell_style.profile().phone_bars => "Back, Start and Search",
                             NavMode::Gestural => "Gesture navigation",
                             NavMode::ThreeButton => "3-button navigation",
                         };
@@ -4197,6 +4233,26 @@ impl SettingsApp {
                                 sys.recents_animation = animation;
                             }
                             y += 76.0;
+                        }
+                    }
+                    SettingsPage::Navigation if sys.shell_style.profile().phone_bars => {
+                        use bhoo::systems::metro::{Phone, rect};
+                        let mut ui = Phone::new(p.primary);
+                        ui.navigation_bar_theme(rect(x, y, w, 47.), [(); 3], !p.dark);
+                        f.replay_paint(&ui.commands);
+                        y += 60.;
+                        for (title, detail) in [
+                            ("back", "Tap to go back. Hold to switch apps."),
+                            ("start", "Return to your Start tiles."),
+                            ("search", "Find an installed app."),
+                        ] {
+                            f.styled_text(rect(x, y, w, 30.), title, p.on_surface, text_style(23., 300, 0));
+                            f.styled_text(rect(x, y + 32., w, 22.), detail, p.on_surface_variant, text_style(14., 400, 0));
+                            y += 64.;
+                        }
+                        if paint_pref_row(f, id_base + 420, rect(x, y, w, 64.),
+                            "System style", "Change style in Display", p) {
+                            push_page = Some(SettingsPage::Display);
                         }
                     }
                     SettingsPage::Navigation => {
@@ -4901,7 +4957,7 @@ fn settings_fingerprint(s: &SystemState) -> u64 {
     mix(s.show_battery_pct as u64);
     mix(s.nav_mode as u64);
     mix(s.recents_animation as u64);
-    mix(s.metro_launcher as u64);
+    mix(s.shell_style as u64);
     mix(s.clock_pos as u64);
     mix(s.double_tap_sleep as u64);
     mix(s.torch_power_longpress as u64);

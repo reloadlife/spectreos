@@ -19,6 +19,8 @@ mod apps;
 mod viewfinder;
 mod home_layout;
 mod metro_home;
+mod metro_bars;
+mod metro_tasks;
 mod metro_launch;
 mod metro_center;
 mod icons;
@@ -980,6 +982,7 @@ enum ActiveGesture {
         anchor_y: f32,
         span: f32,
     },
+    AppListPan { start_val: f32, anchor_x: f32 },
     DrawerScrub {
         start_val: f32,
         anchor_y: f32,
@@ -2822,7 +2825,22 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         }
     }
 
+    fn style(&self) -> settings::ShellProfile {
+        self.sys.shell_style.profile()
+    }
+
+    pub(crate) fn nav_touch_height(&self) -> f32 {
+        if self.style().phone_bars || self.sys.nav_mode == NavMode::ThreeButton {
+            self.nav_bar_height()
+        } else {
+            34.
+        }
+    }
+
     pub(crate) fn nav_bar_height(&self) -> f32 {
+        if self.style().phone_bars {
+            return 47.;
+        }
         match self.sys.nav_mode {
             NavMode::Gestural => 24.0,
             NavMode::ThreeButton => 44.0,
@@ -4037,7 +4055,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         status_h: f32,
         nav_h: f32,
     ) -> Option<Rect> {
-        if self.sys.metro_launcher {
+        if self.style().tiles {
             return self.metro_tiles(phone, status_h, nav_h)
                 .into_iter()
                 .find_map(|(app, rect)| (&app == shortcut).then_some(rect));
@@ -4144,10 +4162,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
     }
 
     fn open_app(&mut self, app: AppId, now: f64) {
-        let nav_h = match self.sys.nav_mode {
-            NavMode::Gestural => 24.0,
-            NavMode::ThreeButton => 44.0,
-        };
+        let nav_h = self.nav_bar_height();
         let home_ir = self.find_home_or_dock_icon_rect(app, self.last_phone_rect, 31.0, nav_h);
         let themed = self.sys.themed_icons && home_ir.is_some();
         self.open_app_from(app, home_ir, home_ir.is_some(), false, themed, now);
@@ -4229,7 +4244,9 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             let start_rect = origin.unwrap_or_else(|| self.default_launch_origin());
             let base_dur = if from_shade {
                 0.30
-            } else if self.sys.metro_launcher {
+            } else if self.style().phone_motion && app == AppId::Settings {
+                metro_launch::SETTINGS_SECONDS
+            } else if self.style().phone_motion {
                 metro_launch::OPEN_SECONDS
             } else if app == AppId::Settings && from_icon {
                 0.46
@@ -4431,7 +4448,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 from_icon: origin.is_some() && !from_overview,
                 from_overview,
                 start: now,
-                duration: (if from_overview { 0.34 } else if self.sys.metro_launcher {
+                duration: (if from_overview { 0.34 } else if self.style().phone_motion {
                     metro_launch::OPEN_SECONDS
                 } else { 0.36 }) * scale,
             }
@@ -4648,16 +4665,13 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 from_rad,
                 target_icon,
                 start: now,
-                duration: (if self.sys.metro_launcher { metro_launch::RETURN_SECONDS } else { 0.34 }) * f64::from(scale),
+                duration: (if self.style().phone_motion { metro_launch::RETURN_SECONDS } else { 0.34 }) * f64::from(scale),
             };
         } else if let Some(app) = closing_app
             && scale > 0.01
         {
             let phone = self.last_phone_rect;
-            let nav_h = match self.sys.nav_mode {
-                NavMode::Gestural => 24.0,
-                NavMode::ThreeButton => 44.0,
-            };
+            let nav_h = self.nav_bar_height();
             let target_icon = self.find_home_or_dock_icon_rect(app, phone, 31.0, nav_h);
             let (from_rect, from_rad) = from_override.unwrap_or((phone, 12.0));
             self.app_transition = AppTransition::Closing {
@@ -4667,7 +4681,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 target_icon,
                 themed_icon: self.sys.themed_icons,
                 start: now,
-                duration: if self.sys.metro_launcher {
+                duration: if self.style().phone_motion {
                     metro_launch::RETURN_SECONDS
                 } else if app == AppId::Settings && target_icon.is_some() {
                     SETTINGS_RETURN_SECONDS
@@ -4948,7 +4962,9 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         if !from_empty_home {
             self.overview_anim.snap(0.0);
         }
-        let enter_duration = if self.overview_entering_from_home {
+        let enter_duration = if self.style().phone_motion {
+            f64::from(bhoo::systems::metro::tasks::OPEN_MS) / 1000.
+        } else if self.overview_entering_from_home {
             0.38
         } else {
             0.32
@@ -4981,7 +4997,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         }
         let from = self.shade_anim.value;
         let target = stage as f32;
-        if self.sys.metro_launcher {
+        if self.style().action_center {
             use bhoo::systems::metro::drawer;
             let settings = self.mode == ShellMode::Fullscreen(AppId::Settings);
             let duration = if settings && stage == 2 && from >= 1.0 {
@@ -5538,7 +5554,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 return (PressContext::QsGrid, ActiveGesture::None);
             }
             // Notification list / card swipe in Stage 1
-            if self.sys.metro_launcher || s2 < 0.55 {
+            if self.style().action_center || s2 < 0.55 {
                 let in_notifs =
                     self.last_notif_container.width > 0.0 && self.last_notif_container.contains(pt);
                 let mut hit_notif = None;
@@ -5570,6 +5586,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         // 4. Top Status Bar pull-down trigger (works on EVERY screen & app!)
         if pt[1] <= phone.y + status_h + 14.0 {
             return (PressContext::StatusBar, ActiveGesture::None);
+        }
+
+        if self.style().phone_bars && pt[1] >= phone.y + phone.height - self.nav_bar_height() {
+            return (PressContext::None, ActiveGesture::None);
         }
 
         // 5. Bottom Gesture Navigation Pill (works in Gestural mode on EVERY screen & app!)
@@ -5752,7 +5772,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 );
             }
 
-            if self.sys.metro_launcher {
+            if self.style().tiles {
                 return (PressContext::HomeBlank, ActiveGesture::None);
             }
 
@@ -5808,7 +5828,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         now: f64,
         dt: f32,
     ) -> bool {
-        let shade_span = if self.sys.metro_launcher { phone.height.max(1.0) } else { (phone.height * 0.34).clamp(235.0, 305.0) };
+        let shade_span = if self.style().action_center { phone.height.max(1.0) } else { (phone.height * 0.34).clamp(235.0, 305.0) };
         let drawer_span = (phone.height * 0.50).clamp(260.0, 440.0);
         let widgets_span = (phone.height * 0.55).clamp(280.0, 460.0);
         let mut suppress_child_input = false;
@@ -5923,7 +5943,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 // Long-press check on Home screen before slop is exceeded
                 if self.gesture == ActiveGesture::None {
                     match self.press_ctx {
-                        PressContext::HomeBlank if !self.sys.metro_launcher => {
+                        PressContext::HomeBlank if !self.style().tiles => {
                             if !self.long_press_fired && dist < 14.0 {
                                 if now - self.press_time >= 0.36 {
                                     self.long_press_fired = true;
@@ -5960,7 +5980,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                             }
                         }
                         PressContext::DrawerBody { .. }
-                            if !self.sys.metro_launcher && self.pressed_drawer_icon.is_some() => {
+                            if !self.style().app_list && self.pressed_drawer_icon.is_some() => {
                             if !self.long_press_fired && dist < TOUCH_SLOP {
                                 if now - self.press_time >= 0.36 {
                                     self.long_press_fired = true;
@@ -6145,7 +6165,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                                 let (cur_s, max_s) =
                                     self.current_scroll_and_max(ScrollTarget::ShadeNotifs);
                                 let scroll_instead = in_notifs
-                                    && (self.sys.metro_launcher || self.shade_anim.value <= 1.12)
+                                    && (self.style().action_center || self.shade_anim.value <= 1.12)
                                     && max_s > 1.0
                                     && ((dy < 0.0 && cur_s < max_s - 1.0)
                                         || (dy > 0.0 && cur_s > 1.0));
@@ -6197,7 +6217,9 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                                     anchor_y,
                                     span: shade_span,
                                 };
-                            } else if !self.sys.metro_launcher && dx.abs() > dy.abs() * 1.05 {
+                            } else if self.style().app_list && -dx > dy.abs() * 1.05 {
+                                self.gesture = ActiveGesture::AppListPan { start_val: self.drawer_anim.value, anchor_x };
+                            } else if !self.style().tiles && dx.abs() > dy.abs() * 1.05 {
                                 self.gesture = ActiveGesture::HomePageSwipe {
                                     start_page: self.home_page_anim.value,
                                     anchor_x,
@@ -6206,7 +6228,9 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                             }
                         }
                         PressContext::DrawerBody { in_header } => {
-                            if dy.abs() >= dx.abs() * 0.85 {
+                            if self.style().app_list && dx > dy.abs() * 1.05 {
+                                self.gesture = ActiveGesture::AppListPan { start_val: self.drawer_anim.value, anchor_x };
+                            } else if dy.abs() >= dx.abs() * 0.85 {
                                 let (cur_s, max_s) =
                                     self.current_scroll_and_max(ScrollTarget::Drawer);
                                 if dy > 0.0 && (in_header || cur_s <= 1.0) {
@@ -6369,6 +6393,9 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                             let val = (1.0 + offset / travel).clamp(min_v, max_v);
                             self.shade_dismiss_motion = *start_stage == 1 && val < 1.0;
                             self.shade_anim.snap(val);
+                        }
+                        ActiveGesture::AppListPan { start_val, anchor_x } => {
+                            self.drawer_anim.snap((*start_val - (pt[0] - *anchor_x) / phone.width.max(1.)).clamp(0., 1.));
                         }
                         ActiveGesture::DrawerScrub {
                             start_val,
@@ -6693,7 +6720,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 && !was_long_press
                 && active == ActiveGesture::None
                 && matches!(prev_press_ctx, PressContext::HomeBlank)
-                && !self.sys.metro_launcher
+                && !self.style().tiles
                 && self.home_popup == HomePopup::None
             {
                 let nx = (self.press_origin[0] - phone.x) / phone.width.max(1.0);
@@ -6751,7 +6778,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                     let max_stage = (start_stage + 1).min(2);
                     let open_velocity = if start_stage == 0 { 320.0 } else { 360.0 };
                     let expanded_threshold = if start_stage == 2 { 1.75 } else { 1.30 };
-                    let stage = if self.sys.metro_launcher && start_stage < 2 && v <= 1.0 {
+                    let stage = if self.style().action_center && start_stage < 2 && v <= 1.0 {
                         let travel = (v - f32::from(start_stage)) * phone.height;
                         u8::from(bhoo::systems::metro::drawer::Drawer::opens(
                             start_stage == 1, phone.height, travel, vy / 1000.0,
@@ -6768,6 +6795,12 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                         0
                     };
                     self.settle_shade_with_velocity(stage.clamp(min_stage, max_stage), vy, now);
+                }
+                ActiveGesture::AppListPan { .. } => {
+                    if !input.cancelled && !input.blurred {
+                        self.drawer_open = self.drawer_anim.value - vx * 0.00025 > 0.5;
+                    }
+                    self.drawer_anim.set(f32::from(self.drawer_open), now, 0.28, 0.22);
                 }
                 ActiveGesture::DrawerScrub { .. } => {
                     let v = self.drawer_anim.value;
@@ -7480,7 +7513,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         }
         if !matches!(
             self.gesture,
-            ActiveGesture::DrawerScrub { .. } | ActiveGesture::NavGesture { .. }
+            ActiveGesture::AppListPan { .. } | ActiveGesture::DrawerScrub { .. } | ActiveGesture::NavGesture { .. }
         ) {
             animating |= self.drawer_anim.step(now, reduced, duration_scale);
         }
@@ -7508,7 +7541,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             // - Collapsing QS -> Shade: FAST_OUT_SLOW_IN
             // - Collapsing to closed: PANEL_CLOSE_ACCELERATED
             use bhoo::systems::metro::drawer;
-            let shade_easing: fn(f32) -> f32 = if self.sys.metro_launcher {
+            let shade_easing: fn(f32) -> f32 = if self.style().action_center {
                 let settings = self.mode == ShellMode::Fullscreen(AppId::Settings);
                 if settings && self.shade_anim.from >= 1.0 && self.shade_anim.target == 2.0 {
                     |t| drawer::SETTINGS_EXPAND.sample(t)
@@ -8048,7 +8081,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             && (self.shade_dismiss_motion
                 || (self.shade_anim.target == 0.0 && self.shade_anim.from > 0.0));
         let shade_occludes_below = shade_visible
-            && (!self.sys.metro_launcher || shade_s1 >= 1.0)
+            && (!self.style().action_center || shade_s1 >= 1.0)
             && !opening_from_shade
             && !live_wayland
             && active_transition_t.is_none()
@@ -8524,7 +8557,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                         (phone.x + phone.width + offset, outgoing_ink, incoming_ink)
                     }
                 });
-                if self.shade_anim.value < 0.45 && !self.power_open && !opening_from_shade {
+                if self.shade_anim.value < 0.45 && !self.power_open && (!opening_from_shade || self.style().phone_bars) {
                     f.without_input(modal_over_shade, |f| {
                         self.render_nav_bar(f, nav_rect, nav_light_ink, nav_seam, now);
                     });
@@ -8841,7 +8874,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
     fn app_backdrop_color(&self, app: AppId) -> Color {
         let p = self.sys.palette();
         match app {
-            AppId::Settings if self.sys.metro_launcher => self.sys.settings_palette().settings_bg,
+            AppId::Settings if self.style().phone_settings => self.sys.settings_palette().settings_bg,
             AppId::Contacts => Color(0x2E, 0x4A, 0x7D, 255),
             AppId::Clock => Color(0x19, 0x19, 0x1D, 255),
             AppId::Camera => Color(0x0E, 0x0F, 0x12, 255),
@@ -8972,6 +9005,18 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         now: f64,
         gmail_text: &mut String,
     ) {
+        if self.style().phone_motion {
+            let progress = bhoo::systems::metro::motion::IN.sample(raw_t);
+            let card = lerp_rect(origin, phone, progress, progress);
+            f.paint_rect(phone, 0., bhoo::systems::metro::BLACK);
+            f.without_input(true, |f| {
+                f.push_transform([phone.x, phone.y], [card.x-phone.x, card.y-phone.y],
+                    [card.width / phone.width, card.height / phone.height], 0.);
+                self.paint_launch_content(f, target, phone, app_rect, gmail_text);
+                f.pop_transform();
+            });
+            return;
+        }
         self.paint_home_wallpaper(f, phone, now);
         let chrome_alpha = 1.0 - smoothstep(0.0, 0.60, raw_t);
         if chrome_alpha > 0.01 {
@@ -9137,7 +9182,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         gmail_text: &mut String,
         hidden_home_app: Option<AppId>,
     ) {
-        if self.sys.metro_launcher {
+        if self.style().phone_motion {
             self.metro_launch(f, target, phone, app_rect, raw_t, false, now, gmail_text);
             return;
         }
@@ -9340,7 +9385,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         now: f64,
         gmail_text: &mut String,
     ) {
-        if self.sys.metro_launcher {
+        if self.style().phone_motion {
             let app_rect = Rect {
                 y: phone.y + status_h,
                 height: (phone.height - status_h - nav_h).max(0.),
@@ -9453,7 +9498,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         gmail_text: &mut String,
         hidden_home_app: Option<AppId>,
     ) {
-        if self.sys.metro_launcher {
+        if self.style().phone_motion {
             self.metro_return(f, LaunchTarget::Builtin(app), phone, app_rect, raw_t, now, gmail_text);
             return;
         }
@@ -9688,7 +9733,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         app_rect: Rect,
         gmail_text: &mut String,
     ) {
-        if self.sys.metro_launcher {
+        if self.style().phone_motion {
             self.metro_launch(f, LaunchTarget::Builtin(app), phone, app_rect, raw_t, true, f.time(), gmail_text);
             return;
         }
@@ -10055,6 +10100,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             self.tap_shade_header(now);
         }
 
+        if self.style().phone_bars {
+            self.metro_status(f, bar, light_ink);
+            return;
+        }
         // Clock (respects LineageOS Status Bar clock position!)
         let mut clock_rect = match self.sys.clock_pos {
             ClockPos::Left => Rect {
@@ -10130,6 +10179,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         seam: Option<(f32, bool, bool)>,
         now: f64,
     ) {
+        if self.style().phone_bars {
+            self.metro_navigation(f, bar, now);
+            return;
+        }
         let nav_ink = |light| {
             if light {
                 Color(0xFF, 0xFF, 0xFF, 225)
@@ -10320,7 +10373,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         paint_wallpaper: bool,
         ext_alpha: f32,
     ) {
-        if self.sys.metro_launcher
+        if self.style().tiles
             && self.launcher_sub == LauncherSub::None
             && self.wallpaper_launch_origin.is_none()
         {
@@ -11558,7 +11611,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         now: f64,
     ) {
         let p = self.sys.settings_palette();
-        let metro = self.sys.metro_launcher;
+        let metro = self.style().app_list;
         let departure = if metro && !f.reduced_motion() {
             match self.app_transition {
                 AppTransition::Opening { start, origin, .. }
@@ -12878,7 +12931,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         pointer_down: bool,
         now: f64,
     ) {
-        if self.sys.metro_launcher && !self.qs_edit_open && !self.lockscreen.locked {
+        if self.style().action_center && !self.qs_edit_open && !self.lockscreen.locked {
             self.render_metro_center(f, phone, now);
             return;
         }
@@ -16242,6 +16295,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         gmail_text: &mut String,
         now: f64,
     ) {
+        if self.style().phone_motion && split_first.is_none() && self.mode == ShellMode::Overview {
+            self.metro_tasks(f, phone, app_rect, now, gmail_text);
+            return;
+        }
         if split_first.is_none() && self.tasks.is_empty() {
             self.render_empty_overview(f, phone, status_h, nav_h, now, gmail_text);
             return;
