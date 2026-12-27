@@ -10,6 +10,7 @@ pub mod emoji_font;
 pub mod keypad;
 pub mod state;
 mod shell_style;
+mod phone_home;
 mod phone_motion;
 pub use shell_style::{ShellStyle, ShellProfile, StartBackground};
 use shell_style::{BACKGROUNDS, background_index};
@@ -519,6 +520,7 @@ pub struct SettingsListPerf {
 }
 
 pub struct SettingsApp {
+    phone_home: phone_home::Home,
     phone_entrance: Option<f32>,
     phone_dialog_scale: Option<f64>,
     time_zones: time_zone::TimeZones,
@@ -572,6 +574,7 @@ pub struct SettingsApp {
 impl Default for SettingsApp {
     fn default() -> Self {
         Self {
+            phone_home: Default::default(),
             phone_entrance: None,
             phone_dialog_scale: None,
             time_zones: Default::default(),
@@ -1332,7 +1335,7 @@ impl SettingsApp {
         scroll_override: Option<f32>,
     ) -> SettingsAction {
         let title_travel = 88.0;
-        let row_h = if p.metro { 66.0 } else { 74.0 };
+        let row_h = 74.0;
         let top_list_y = title_travel + 72.0;
 
         let net_sub = if sys.airplane_mode {
@@ -1426,6 +1429,10 @@ impl SettingsApp {
             (Some(SettingsPage::About), SystemIcon::PhoneInfo, Color(0x43, 0x5E, 0x91, 255), "About phone", format!("{} · {}", self.device_name.as_deref().unwrap_or(&ctx.device.device_name), ctx.device.os_version)),
         ];
 
+        if p.metro {
+            return self.phone_home(f, bounds, id_base, sys, p, ctx, now, scroll_override, &categories);
+        }
+
         let max_s = (top_list_y + categories.len() as f32 * row_h + 24.0 - bounds.height).max(0.0);
         if scroll_override.is_none() {
             self.last_max_scroll = max_s;
@@ -1470,64 +1477,53 @@ impl SettingsApp {
                     let r = f.target(id_base + 20 + i as u64, row, title, true, Role::ListItem);
                     f.state_layer(r, 0.0, p.on_surface);
 
-                    if p.metro {
-                        use bhoo::systems::metro::{Phone, controls::Plane, wp8};
-                        let mut ui = Phone::new(p.primary);
-                        let plane = if p.dark { Plane::Dark } else { Plane::Light };
-                        let elapsed = self.phone_entrance.unwrap_or(wp8::END81);
-                        wp8::entrance_band(&mut ui, bounds, row, elapsed, i + 1, |ui| {
-                            wp8::settings_row(ui, row, &title.to_lowercase(), sub, plane, ());
-                        });
-                        f.replay_paint(&ui.commands);
+                    // High-res 96x96 Material Symbols icon inside authentic Android 13 circular badge
+                    let badge = Rect {
+                        x: row.x + 18.0,
+                        y: row.y + (row_h - 40.0) * 0.5,
+                        width: 40.0,
+                        height: 40.0,
+                    };
+                    let badge_bg = if p.dark {
+                        Color(tint.0, tint.1, tint.2, 54)
                     } else {
-                        // High-res 96x96 Material Symbols icon inside authentic Android 13 circular badge
-                        let badge = Rect {
-                            x: row.x + 18.0,
-                            y: row.y + (row_h - 40.0) * 0.5,
-                            width: 40.0,
-                            height: 40.0,
-                        };
-                        let badge_bg = if p.dark {
-                            Color(tint.0, tint.1, tint.2, 54)
-                        } else {
-                            Color(tint.0, tint.1, tint.2, 30)
-                        };
-                        let icon_fg = if p.dark {
-                            Color(
-                                tint.0.saturating_add(72),
-                                tint.1.saturating_add(72),
-                                tint.2.saturating_add(72),
-                                255,
-                            )
-                        } else {
-                            *tint
-                        };
-                        f.paint_rect(badge, 20.0, badge_bg);
-                        f.paint_system_icon(badge.inset(9.0), *icon, icon_fg);
+                        Color(tint.0, tint.1, tint.2, 30)
+                    };
+                    let icon_fg = if p.dark {
+                        Color(
+                            tint.0.saturating_add(72),
+                            tint.1.saturating_add(72),
+                            tint.2.saturating_add(72),
+                            255,
+                        )
+                    } else {
+                        *tint
+                    };
+                    f.paint_rect(badge, 20.0, badge_bg);
+                    f.paint_system_icon(badge.inset(9.0), *icon, icon_fg);
 
-                        f.styled_text(
-                            Rect {
-                                x: row.x + 72.0,
-                                y: row.y + 15.0,
-                                width: row.width - 88.0,
-                                height: 22.0,
-                            },
-                            title,
-                            p.on_surface,
-                            text_style(16.5, 500, 0),
-                        );
-                        f.styled_text(
-                            Rect {
-                                x: row.x + 72.0,
-                                y: row.y + 40.0,
-                                width: row.width - 88.0,
-                                height: 18.0,
-                            },
-                            sub,
-                            p.on_surface_variant,
-                            text_style(13.0, 400, 0),
-                        );
-                    }
+                    f.styled_text(
+                        Rect {
+                            x: row.x + 72.0,
+                            y: row.y + 15.0,
+                            width: row.width - 88.0,
+                            height: 22.0,
+                        },
+                        title,
+                        p.on_surface,
+                        text_style(16.5, 500, 0),
+                    );
+                    f.styled_text(
+                        Rect {
+                            x: row.x + 72.0,
+                            y: row.y + 40.0,
+                            width: row.width - 88.0,
+                            height: 18.0,
+                        },
+                        sub,
+                        p.on_surface_variant,
+                        text_style(13.0, 400, 0),
+                    );
                     if r.clicked {
                         if let Some(pg) = page {
                             next_page = Some(pg.clone());
@@ -1556,65 +1552,47 @@ impl SettingsApp {
             height: 52.0,
         };
         let r_search = f.target(id_base + 1, search_r, "Search settings", true, Role::Button);
-        if p.metro {
-            use bhoo::systems::metro::{Phone, Symbol, controls::Plane, rect, wp8};
-            let mut ui = Phone::<()>::new(p.primary);
-            let plane = if p.dark { Plane::Dark } else { Plane::Light };
-            let header = rect(bounds.x, bounds.y, bounds.width, top_list_y);
-            let elapsed = self.phone_entrance.unwrap_or(wp8::END81);
-            wp8::entrance_band(&mut ui, bounds, header, elapsed, 0, |ui| {
-                let view = Rect { y: bounds.y - scroll_y, ..bounds };
-                wp8::PageLayout::new(view, title_travel, 0.).heading(ui, "SETTINGS", "system", plane);
-                ui.fill(search_r, p.card_pure);
-                ui.symbol(rect(search_r.x + 14., search_r.y + 15., 22., 22.), Symbol::Icon(SystemIcon::Search), plane.ink());
-                ui.text(rect(search_r.x + 48., search_r.y, search_r.width - 54., search_r.height),
-                    "Search settings", 16., plane.muted(), 0);
+        let title_alpha = 1.0 - smoothstep(0.15, 0.78, collapse);
+        if title_alpha > 0.01 {
+            f.within(bounds, |f| {
+                f.styled_text(
+                    Rect {
+                        x: bounds.x + 22.,
+                        y: bounds.y + 36. - scroll_y,
+                        width: bounds.width - 44.0,
+                        height: 46.0,
+                    },
+                    "Settings",
+                    p.on_surface.opacity(title_alpha),
+                    text_style(34., 400, 0),
+                );
             });
-            f.replay_paint(&ui.commands);
-        } else {
-            let title_alpha = 1.0 - smoothstep(0.15, 0.78, collapse);
-            if title_alpha > 0.01 {
-                f.within(bounds, |f| {
-                    f.styled_text(
-                        Rect {
-                            x: bounds.x + 22.,
-                            y: bounds.y + 36. - scroll_y,
-                            width: bounds.width - 44.0,
-                            height: 46.0,
-                        },
-                        "Settings",
-                        p.on_surface.opacity(title_alpha),
-                        text_style(34., 400, 0),
-                    );
-                });
-            }
-
-            let radius = 26.;
-            f.paint_rect(search_r, radius, p.card_pure);
-            f.state_layer(r_search, radius, p.on_surface);
-            f.paint_system_icon(
-                Rect {
-                    x: search_r.x + 16.0,
-                    y: search_r.y + 15.0,
-                    width: 22.0,
-                    height: 22.0,
-                },
-                SystemIcon::Search,
-                p.on_surface,
-            );
-            f.styled_text(
-                Rect {
-                    x: search_r.x + 50.0,
-                    y: search_r.y + 4.0,
-                    width: search_r.width - 66.0,
-                    height: 44.0,
-                },
-                "Search settings",
-                p.on_surface_variant,
-                text_style(16.0, 400, 0),
-            );
-
         }
+
+        let radius = 26.;
+        f.paint_rect(search_r, radius, p.card_pure);
+        f.state_layer(r_search, radius, p.on_surface);
+        f.paint_system_icon(
+            Rect {
+                x: search_r.x + 16.0,
+                y: search_r.y + 15.0,
+                width: 22.0,
+                height: 22.0,
+            },
+            SystemIcon::Search,
+            p.on_surface,
+        );
+        f.styled_text(
+            Rect {
+                x: search_r.x + 50.0,
+                y: search_r.y + 4.0,
+                width: search_r.width - 66.0,
+                height: 44.0,
+            },
+            "Search settings",
+            p.on_surface_variant,
+            text_style(16.0, 400, 0),
+        );
 
         if r_search.clicked {
             self.open_search(now);
@@ -1795,20 +1773,42 @@ impl SettingsApp {
                                 height: rh,
                             };
                             let r = f.target(id_base + 750 + i as u64, row, e.title, true, Role::ListItem);
-                            f.state_layer(r, 8.0, p.on_surface);
-                            f.styled_text(
-                                Rect {
-                                    x: row.x + 24.0,
-                                    y: row.y + 12.0,
-                                    width: row.width - 44.0,
-                                    height: 22.0,
-                                },
-                                e.title,
-                                p.on_surface,
-                                text_style(16.0, 500, 0),
-                            );
-                            let mut sub_y = row.y + 36.0;
-                            if let Some(sum) = e.summary {
+                            if p.metro {
+                                f.state_layer(r, 0., p.on_surface);
+                                let detail = e.summary.unwrap_or(e.breadcrumb);
+                                phone_home::preference(f, row, e.title, detail, p);
+                                if e.summary.is_some() {
+                                    let crumb = bhoo::systems::metro::rect(row.x + 16., row.y + 58., row.width - 32., 20.);
+                                    f.styled_text(crumb, e.breadcrumb, p.primary, text_style(14., 400, 0));
+                                }
+                            } else {
+                                f.state_layer(r, 8.0, p.on_surface);
+                                f.styled_text(
+                                    Rect {
+                                        x: row.x + 24.0,
+                                        y: row.y + 12.0,
+                                        width: row.width - 44.0,
+                                        height: 22.0,
+                                    },
+                                    e.title,
+                                    p.on_surface,
+                                    text_style(16.0, 500, 0),
+                                );
+                                let mut sub_y = row.y + 36.0;
+                                if let Some(sum) = e.summary {
+                                    f.styled_text(
+                                        Rect {
+                                            x: row.x + 24.0,
+                                            y: sub_y,
+                                            width: row.width - 44.0,
+                                            height: 18.0,
+                                        },
+                                        sum,
+                                        p.on_surface,
+                                        text_style(13.5, 400, 0),
+                                    );
+                                    sub_y += 22.0;
+                                }
                                 f.styled_text(
                                     Rect {
                                         x: row.x + 24.0,
@@ -1816,23 +1816,11 @@ impl SettingsApp {
                                         width: row.width - 44.0,
                                         height: 18.0,
                                     },
-                                    sum,
-                                    p.on_surface,
-                                    text_style(13.5, 400, 0),
+                                    e.breadcrumb,
+                                    p.on_surface_variant,
+                                    text_style(12.5, 400, 0),
                                 );
-                                sub_y += 22.0;
                             }
-                            f.styled_text(
-                                Rect {
-                                    x: row.x + 24.0,
-                                    y: sub_y,
-                                    width: row.width - 44.0,
-                                    height: 18.0,
-                                },
-                                e.breadcrumb,
-                                p.on_surface_variant,
-                                text_style(12.5, 400, 0),
-                            );
                             if r.clicked {
                                 if e.breadcrumb == "Wallpaper & style" {
                                     action = SettingsAction::OpenWallpaperStyle;
@@ -1915,7 +1903,7 @@ impl SettingsApp {
             SettingsPage::About => "About phone",
         };
 
-        let expanded_h = if p.metro { 112.0 } else { 136.0 };
+        let expanded_h = if p.metro { 96.0 } else { 136.0 };
         let collapsed_h = 56.0_f32;
         let collapse_range = expanded_h - collapsed_h;
         let content_h = match page {
@@ -2056,7 +2044,7 @@ impl SettingsApp {
                                 let open_row = wifi::row(f, id_base + 4003,row,network,"Connected",p);
                                 let gear = Rect { x: x + w - 44.0, y: y + 7.0, width: 44.0, height: 44.0 };
                                 let open_gear = f.target(id_base + 4007, gear, "Network details", true, Role::Button);
-                                f.state_layer(open_gear, 22.0, p.on_surface);
+                                f.state_layer(open_gear, p.corner(22.0), p.on_surface);
                                 f.paint_system_icon(gear.inset(10.0), SystemIcon::Settings, p.on_surface_variant);
                                 if open_row || open_gear.clicked {
                                     self.wifi_panel.select(network);
@@ -2081,7 +2069,7 @@ impl SettingsApp {
                                 if can_edit {
                                     let button = Rect { x: x + w - 44.0, y: y + 7.0, width: 44.0, height: 44.0 };
                                     let response = f.target(id_base + 4200 + i as u64, button, "Edit Wi-Fi password", true, Role::Button);
-                                    f.state_layer(response, 22.0, p.on_surface);
+                                    f.state_layer(response, p.corner(22.0), p.on_surface);
                                     f.paint_system_icon(button.inset(11.0), SystemIcon::Edit, p.on_surface_variant);
                                     edit = response.clicked;
                                 }
@@ -2214,10 +2202,10 @@ impl SettingsApp {
                         self.apps_list_perf.frames += 1;
                         let def_rr = Rect { x, y, width: w, height: 68.0 };
                         let def_card = f.target(id_base + 235, def_rr, "Default apps", true, Role::ListItem);
-                        f.paint_rect(def_rr, 18.0, p.card_elevated);
-                        f.state_layer(def_card, 18.0, p.on_surface);
+                        f.paint_rect(def_rr, p.corner(18.0), p.card_elevated);
+                        f.state_layer(def_card, p.corner(18.0), p.on_surface);
                         let badge = Rect { x: def_rr.x + 12.0, y: def_rr.y + 13.0, width: 42.0, height: 42.0 };
-                        f.paint_rect(badge, 21.0, p.primary_container);
+                        f.paint_rect(badge, p.corner(21.0), p.primary_container);
                         f.paint_system_icon(badge.inset(9.0), SystemIcon::AppsGrid, p.on_primary_container);
                         f.styled_text(
                             Rect { x: def_rr.x + 66.0, y: def_rr.y + 13.0, width: def_rr.width - 80.0, height: 22.0 },
@@ -2275,7 +2263,7 @@ impl SettingsApp {
                                 if let Some(painter) = ctx.paint_app_icon {
                                     painter(f, icon_r, i, p);
                                 } else {
-                                    f.paint_rect(icon_r, 21.0, p.primary_container);
+                                    f.paint_rect(icon_r, p.corner(21.0), p.primary_container);
                                     f.paint_system_icon(icon_r.inset(9.0), SystemIcon::AppsGrid, p.on_primary_container);
                                 }
                                 f.styled_text(
@@ -2331,7 +2319,7 @@ impl SettingsApp {
                                 let r = f.target(id_base + 560 + i as u64, full_rr, role.title(), true, Role::ListItem);
                                 f.state_layer(r, 0.0, p.on_surface);
                                 let icon_r = Rect { x: rr.x + 8.0, y: rr.y + 11.0, width: 42.0, height: 42.0 };
-                                f.paint_rect(icon_r, 21.0, p.primary_container);
+                                f.paint_rect(icon_r, p.corner(21.0), p.primary_container);
                                 f.paint_system_icon(icon_r.inset(10.0), role.icon(), p.on_primary_container);
                                 f.styled_text(
                                     Rect { x: rr.x + 64.0, y: rr.y + 11.0, width: rr.width - 78.0, height: 22.0 },
@@ -2391,7 +2379,7 @@ impl SettingsApp {
 
                         if candidates.is_empty() {
                             let empty = Rect { x, y, width: w, height: 68.0 };
-                            f.paint_rect(empty, 18.0, p.card_elevated);
+                            f.paint_rect(empty, p.corner(18.0), p.card_elevated);
                             f.styled_text(
                                 empty.inset(16.0),
                                 "No installed apps declare support for this role.",
@@ -2448,7 +2436,7 @@ impl SettingsApp {
                     SettingsPage::Shiraz => {
                         // 1. Hero Runtime & Memory Telemetry Card
                         let hero = Rect { x, y, width: w, height: 132.0 };
-                        f.paint_rect(hero, 24.0, p.card_elevated);
+                        f.paint_rect(hero, p.corner(24.0), p.card_elevated);
                         let badge = Rect { x: hero.x + 16.0, y: hero.y + 18.0, width: 46.0, height: 46.0 };
                         let (pill_bg, pill_fg, status_label) = if !sys.shiraz_enabled {
                             (p.surface_container, p.on_surface_variant, "Off")
@@ -2476,7 +2464,7 @@ impl SettingsApp {
                                 ),
                             }
                         };
-                        f.paint_rect(badge, 23.0, pill_bg);
+                        f.paint_rect(badge, p.corner(23.0), pill_bg);
                         f.paint_system_icon(badge.inset(10.0), SystemIcon::System, pill_fg);
 
                         let pill_w = 104.0;
@@ -2486,7 +2474,7 @@ impl SettingsApp {
                             width: pill_w,
                             height: 26.0,
                         };
-                        f.paint_rect(pill_r, 13.0, pill_bg);
+                        f.paint_rect(pill_r, p.corner(13.0), pill_bg);
                         f.styled_text(pill_r, status_label, pill_fg, text_style(11.5, 600, 1));
 
                         let runtime_title = sys.shiraz.version.as_ref()
@@ -2565,9 +2553,9 @@ impl SettingsApp {
                         } else {
                             p.on_surface
                         };
-                        f.paint_rect(master_r, 24.0, master_bg);
+                        f.paint_rect(master_r, p.corner(24.0), master_bg);
                         let rm = f.target(id_base + 500, master_r, "Enable Shiraz", true, Role::Switch);
-                        f.state_layer(rm, 24.0, master_fg);
+                        f.state_layer(rm, p.corner(24.0), master_fg);
                         f.styled_text(
                             Rect { x: master_r.x + 20.0, y: master_r.y + 13.0, width: master_r.width - 96.0, height: 24.0 },
                             "Enable Shiraz",
@@ -2663,8 +2651,8 @@ impl SettingsApp {
                         let bw = (w - 12.0) * 0.5;
                         let b_opt = Rect { x, y, width: bw, height: 44.0 };
                         let ro = f.target(id_base + 505, b_opt, "Optimize & refresh", true, Role::Button);
-                        f.paint_rect(b_opt, 22.0, p.primary);
-                        f.state_layer(ro, 22.0, p.on_primary);
+                        f.paint_rect(b_opt, p.corner(22.0), p.primary);
+                        f.state_layer(ro, p.corner(22.0), p.on_primary);
                         f.styled_text(b_opt, "Optimize now", p.on_primary, text_style(13.5, 600, 1));
                         if ro.clicked {
                             action = SettingsAction::ShirazRefresh;
@@ -2672,8 +2660,8 @@ impl SettingsApp {
 
                         let b_stop = Rect { x: x + bw + 12.0, y, width: bw, height: 44.0 };
                         let rs = f.target(id_base + 506, b_stop, "Stop all Android apps", true, Role::Button);
-                        f.paint_rect(b_stop, 22.0, p.card_elevated);
-                        f.state_layer(rs, 22.0, p.on_surface);
+                        f.paint_rect(b_stop, p.corner(22.0), p.card_elevated);
+                        f.state_layer(rs, p.corner(22.0), p.on_surface);
                         f.styled_text(b_stop, "Stop all apps", p.on_surface, text_style(13.5, 500, 1));
                         if rs.clicked {
                             action = SettingsAction::ShirazStopAll;
@@ -2690,7 +2678,7 @@ impl SettingsApp {
                         y += 28.0;
                         if sys.shiraz.installed_apps.is_empty() {
                             let empty = Rect { x, y, width: w, height: 86.0 };
-                            f.paint_rect(empty, 18.0, p.card_elevated);
+                            f.paint_rect(empty, p.corner(18.0), p.card_elevated);
                             f.styled_text(
                                 Rect { x: empty.x + 16.0, y: empty.y + 14.0, width: empty.width - 32.0, height: 22.0 },
                                 "No Android apps installed yet",
@@ -2708,9 +2696,9 @@ impl SettingsApp {
                             let apps_snapshot = sys.shiraz.installed_apps.clone();
                             for (i, aapp) in apps_snapshot.iter().enumerate() {
                                 let row = Rect { x, y, width: w, height: 62.0 };
-                                f.paint_rect(row, 16.0, p.card_elevated);
+                                f.paint_rect(row, p.corner(16.0), p.card_elevated);
                                 let ic_r = Rect { x: row.x + 12.0, y: row.y + 11.0, width: 40.0, height: 40.0 };
-                                f.paint_rect(ic_r, 20.0, p.primary_container);
+                                f.paint_rect(ic_r, p.corner(20.0), p.primary_container);
                                 f.paint_system_icon(ic_r.inset(9.0), SystemIcon::AppsGrid, p.on_primary_container);
 
                                 let open_w = 62.0;
@@ -2743,8 +2731,8 @@ impl SettingsApp {
                                     height: 34.0,
                                 };
                                 let r_open = f.target(id_base + 520 + (i as u64) * 2, open_r, "Open Android app", true, Role::Button);
-                                f.paint_rect(open_r, 17.0, p.primary_container);
-                                f.state_layer(r_open, 17.0, p.on_primary_container);
+                                f.paint_rect(open_r, p.corner(17.0), p.primary_container);
+                                f.state_layer(r_open, p.corner(17.0), p.on_primary_container);
                                 f.styled_text(open_r, "Open", p.on_primary_container, text_style(12.5, 600, 1));
                                 if r_open.clicked {
                                     if !sys.shiraz_enabled {
@@ -2761,8 +2749,8 @@ impl SettingsApp {
                                         height: 34.0,
                                     };
                                     let r_stop = f.target(id_base + 521 + (i as u64) * 2, stop_r, "Stop Android app", true, Role::Button);
-                                    f.paint_rect(stop_r, 17.0, p.surface_container);
-                                    f.state_layer(r_stop, 17.0, p.on_surface);
+                                    f.paint_rect(stop_r, p.corner(17.0), p.surface_container);
+                                    f.state_layer(r_stop, p.corner(17.0), p.on_surface);
                                     f.styled_text(stop_r, "Stop", p.on_surface, text_style(12.5, 500, 1));
                                     if r_stop.clicked {
                                         action = SettingsAction::ShirazStopPackage(aapp.package.clone());
@@ -2814,7 +2802,7 @@ impl SettingsApp {
                             if let Some(painter) = ctx.paint_app_icon {
                                 painter(f, icon_r, *idx, p);
                             } else {
-                                f.paint_rect(icon_r, 34.0, p.primary_container);
+                                f.paint_rect(icon_r, p.corner(34.0), p.primary_container);
                                 f.paint_system_icon(icon_r.inset(14.0), SystemIcon::AppsGrid, p.on_primary_container);
                             }
                             y += 78.0;
@@ -2825,16 +2813,16 @@ impl SettingsApp {
                             let bw = (w - 12.0) * 0.5;
                             let b_open = Rect { x, y, width: bw, height: 44.0 };
                             let ro = f.target(id_base + 270, b_open, "Open app", true, Role::Button);
-                            f.paint_rect(b_open, 22.0, p.primary);
-                            f.state_layer(ro, 22.0, p.on_primary);
+                            f.paint_rect(b_open, p.corner(22.0), p.primary);
+                            f.state_layer(ro, p.corner(22.0), p.on_primary);
                             f.styled_text(b_open, "Open", p.on_primary, text_style(14.0, 600, 1));
                             if ro.clicked {
                                 action = SettingsAction::OpenApp(*idx);
                             }
                             let b_stop = Rect { x: x + bw + 12.0, y, width: bw, height: 44.0 };
                             let rs = f.target(id_base + 271, b_stop, "Force stop", true, Role::Button);
-                            f.paint_rect(b_stop, 22.0, p.card_elevated);
-                            f.state_layer(rs, 22.0, p.on_surface);
+                            f.paint_rect(b_stop, p.corner(22.0), p.card_elevated);
+                            f.state_layer(rs, p.corner(22.0), p.on_surface);
                             f.styled_text(b_stop, "Force stop", p.on_surface, text_style(14.0, 500, 1));
                             if rs.clicked {
                                 if app.is_android {
@@ -2963,8 +2951,8 @@ impl SettingsApp {
 
                         let test_btn = Rect { x, y, width: w, height: 48.0 };
                         let rt = f.target(id_base + 283, test_btn, "Send test notification", true, Role::Button);
-                        f.paint_rect(test_btn, 24.0, p.primary_container);
-                        f.state_layer(rt, 24.0, p.on_primary_container);
+                        f.paint_rect(test_btn, p.corner(24.0), p.primary_container);
+                        f.state_layer(rt, p.corner(24.0), p.on_primary_container);
                         f.paint_system_icon(
                             Rect { x: test_btn.x + 18.0, y: test_btn.y + 13.0, width: 22.0, height: 22.0 },
                             SystemIcon::NotificationsActive,
@@ -2997,7 +2985,7 @@ impl SettingsApp {
                         y += 72.0;
                         if ctx.history.is_empty() {
                             let empty = Rect { x, y, width: w, height: 112.0 };
-                            f.paint_rect(empty, 20.0, p.card_elevated);
+                            f.paint_rect(empty, p.corner(20.0), p.card_elevated);
                             f.paint_system_icon(
                                 Rect { x: empty.x + empty.width * 0.5 - 16.0, y: empty.y + 22.0, width: 32.0, height: 32.0 },
                                 SystemIcon::History,
@@ -3012,9 +3000,9 @@ impl SettingsApp {
                         } else {
                             for entry in ctx.history.iter().take(24) {
                                 let card = Rect { x, y, width: w, height: 68.0 };
-                                f.paint_rect(card, 18.0, p.card_elevated);
+                                f.paint_rect(card, p.corner(18.0), p.card_elevated);
                                 let badge = Rect { x: card.x + 12.0, y: card.y + 17.0, width: 34.0, height: 34.0 };
-                                f.paint_rect(badge, 17.0, if entry.urgency >= 2 { Color(0xDC, 0x26, 0x26, 255) } else { p.primary_container });
+                                f.paint_rect(badge, p.corner(17.0), if entry.urgency >= 2 { Color(0xDC, 0x26, 0x26, 255) } else { p.primary_container });
                                 f.paint_system_icon(
                                     badge.inset(7.0),
                                     if entry.dismissed { SystemIcon::History } else { SystemIcon::NotificationsActive },
@@ -3048,8 +3036,8 @@ impl SettingsApp {
                             y += 8.0;
                             let clr = Rect { x, y, width: w, height: 44.0 };
                             let rc = f.target(id_base + 287, clr, "Clear notification history", true, Role::Button);
-                            f.paint_rect(clr, 22.0, p.surface_container);
-                            f.state_layer(rc, 22.0, p.on_surface);
+                            f.paint_rect(clr, p.corner(22.0), p.surface_container);
+                            f.state_layer(rc, p.corner(22.0), p.on_surface);
                             f.styled_text(clr, "Clear history", p.on_surface, text_style(14.0, 500, 1));
                             if rc.clicked {
                                 action = SettingsAction::ClearNotificationHistory;
@@ -3058,10 +3046,10 @@ impl SettingsApp {
                     }
                     SettingsPage::Battery => {
                         let card = Rect { x, y, width: w, height: 124.0 };
-                        f.paint_rect(card, 24.0, p.card_elevated);
+                        f.paint_rect(card, p.corner(24.0), p.card_elevated);
                         // High-res battery icon badge + percentage figure
                         let ic_r = Rect { x: card.x + card.width - 62.0, y: card.y + 18.0, width: 44.0, height: 44.0 };
-                        f.paint_rect(ic_r, 22.0, p.primary_container);
+                        f.paint_rect(ic_r, p.corner(22.0), p.primary_container);
                         f.paint_system_icon(ic_r.inset(10.0), SystemIcon::Battery, p.on_primary_container);
                         f.styled_text(
                             Rect { x: card.x + 20.0, y: card.y + 14.0, width: card.width - 96.0, height: 44.0 },
@@ -3076,8 +3064,8 @@ impl SettingsApp {
                             text_style(13.5, 400, 0),
                         );
                         let bar = Rect { x: card.x + 20.0, y: card.y + 92.0, width: card.width - 40.0, height: 12.0 };
-                        f.paint_rect(bar, 6.0, p.surface_container);
-                        f.paint_rect(Rect { width: (bar.width * (sys.battery_level as f32 / 100.0)).max(12.0), ..bar }, 6.0, p.primary);
+                        f.paint_rect(bar, p.corner(6.0), p.surface_container);
+                        f.paint_rect(Rect { width: (bar.width * (sys.battery_level as f32 / 100.0)).max(12.0), ..bar }, p.corner(6.0), p.primary);
                         y += 138.0;
                         paint_pref_switch(f, id_base + 291, Rect { x, y, width: w, height: 62.0 }, "Battery Saver", Some("Reduce background activity & visual effects"), &mut sys.battery_saver, p);
                         y += 64.0;
@@ -3090,9 +3078,9 @@ impl SettingsApp {
                         let frac = (used / total).clamp(0.03, 1.0);
                         let pct = (frac * 100.0).round() as u32;
                         let card = Rect { x, y, width: w, height: 124.0 };
-                        f.paint_rect(card, 24.0, p.card_elevated);
+                        f.paint_rect(card, p.corner(24.0), p.card_elevated);
                         let ic_r = Rect { x: card.x + card.width - 62.0, y: card.y + 18.0, width: 44.0, height: 44.0 };
-                        f.paint_rect(ic_r, 22.0, p.primary_container);
+                        f.paint_rect(ic_r, p.corner(22.0), p.primary_container);
                         f.paint_system_icon(ic_r.inset(10.0), SystemIcon::Storage, p.on_primary_container);
                         f.styled_text(
                             Rect { x: card.x + 20.0, y: card.y + 16.0, width: card.width - 96.0, height: 34.0 },
@@ -3107,8 +3095,8 @@ impl SettingsApp {
                             text_style(13.5, 400, 0),
                         );
                         let bar = Rect { x: card.x + 20.0, y: card.y + 88.0, width: card.width - 40.0, height: 14.0 };
-                        f.paint_rect(bar, 7.0, p.surface_container);
-                        f.paint_rect(Rect { width: (bar.width * frac).max(14.0), ..bar }, 7.0, p.primary);
+                        f.paint_rect(bar, p.corner(7.0), p.surface_container);
+                        f.paint_rect(Rect { width: (bar.width * frac).max(14.0), ..bar }, p.corner(7.0), p.primary);
                         y += 138.0;
                         let rows = [
                             (SystemIcon::System, "System & Nix store", format!("{:.1} GB", used * 0.72)),
@@ -3120,7 +3108,7 @@ impl SettingsApp {
                         for (i, (ic, lbl, sz)) in rows.iter().enumerate() {
                             let rr = Rect { x, y, width: w, height: 58.0 };
                             let r = f.target(id_base + 300 + i as u64, rr, lbl, true, Role::ListItem);
-                            f.state_layer(r, 12.0, p.on_surface);
+                            f.state_layer(r, p.corner(12.0), p.on_surface);
                             f.paint_system_icon(Rect { x: rr.x + 10.0, y: rr.y + 18.0, width: 22.0, height: 22.0 }, *ic, p.primary);
                             f.styled_text(Rect { x: rr.x + 48.0, y: rr.y + 8.0, width: rr.width - 64.0, height: 22.0 }, lbl, p.on_surface, text_style(15.5, 500, 0));
                             f.styled_text(Rect { x: rr.x + 48.0, y: rr.y + 32.0, width: rr.width - 64.0, height: 18.0 }, sz, p.on_surface_variant, text_style(12.5, 400, 0));
@@ -3155,7 +3143,7 @@ impl SettingsApp {
                             let mr = Rect { x: x + i as f32 * (mw + 8.0), y, width: mw, height: 42.0 };
                             let active = sys.ringer_mode == *m;
                             let r = f.target(id_base + 320 + i as u64, mr, lbl, true, Role::Radio);
-                            f.paint_rect(mr, 21.0, if active { p.primary } else { p.card_elevated });
+                            f.paint_rect(mr, p.corner(21.0), if active { p.primary } else { p.card_elevated });
                             f.styled_text(mr, lbl, if active { p.on_primary } else { p.on_surface }, text_style(13.5, 500, 1));
                             if r.clicked {
                                 sys.ringer_mode = *m;
@@ -3185,8 +3173,13 @@ impl SettingsApp {
                             }
                             y += 62.0;
                         }
-                        f.paint_system_icon(Rect { x: x + 6.0, y: y + 1.0, width: 20.0, height: 20.0 }, SystemIcon::Sun, p.primary);
-                        f.styled_text(Rect { x: x + 34.0, y, width: w - 88.0, height: 22.0 }, "Brightness level", p.on_surface, text_style(15.0, 500, 0));
+                        if p.metro {
+                            phone_home::preference(f, Rect { x: x - 16., y, width: w - 36., height: 28. },
+                                "brightness", "", p);
+                        } else {
+                            f.paint_system_icon(Rect { x: x + 6.0, y: y + 1.0, width: 20.0, height: 20.0 }, SystemIcon::Sun, p.primary);
+                            f.styled_text(Rect { x: x + 34.0, y, width: w - 88.0, height: 22.0 }, "Brightness level", p.on_surface, text_style(15.0, 500, 0));
+                        }
                         f.styled_text(Rect { x: x + w - 50.0, y, width: 44.0, height: 22.0 }, &format!("{}%", (sys.brightness * 100.0).round() as u32), p.on_surface_variant, text_style(13.0, 400, 2));
                         let mut br = ((sys.brightness - 0.15) / 0.85).clamp(0.0, 1.0);
                         if paint_h_slider(f, id_base + 330, Rect { x, y: y + 24.0, width: w, height: 32.0 }, &mut br, pointer, p) {
@@ -3223,7 +3216,7 @@ impl SettingsApp {
 
                         // Live emoji preview card
                         let preview_card = Rect { x, y, width: w, height: 100.0 };
-                        f.paint_rect(preview_card, 20.0, p.surface_container);
+                        f.paint_rect(preview_card, p.corner(20.0), p.surface_container);
                         f.styled_text(
                             Rect { x: x + 12.0, y: y + 14.0, width: (w - 24.0).max(40.0), height: 42.0 },
                             "😀 😂 😍 🔥 👍 🎉 🚀 ❤️ ✨",
@@ -3244,8 +3237,8 @@ impl SettingsApp {
                         let choose_w = (w - rescan_w - 10.0).max(120.0);
                         let choose_btn = Rect { x, y, width: choose_w, height: 44.0 };
                         let choose_r = f.target(id_base + 4614, choose_btn, "Choose font file", true, Role::Button);
-                        f.paint_rect(choose_btn, 22.0, p.primary);
-                        f.state_layer(choose_r, 22.0, p.on_primary);
+                        f.paint_rect(choose_btn, p.corner(22.0), p.primary);
+                        f.state_layer(choose_r, p.corner(22.0), p.on_primary);
                         f.styled_text(choose_btn, "Choose font file…", p.on_primary, text_style(14.0, 600, 1));
                         if choose_r.clicked {
                             self.emoji_browser_dir = emoji_font::default_browse_dir();
@@ -3256,8 +3249,8 @@ impl SettingsApp {
 
                         let rescan_btn = Rect { x: x + choose_w + 10.0, y, width: rescan_w, height: 44.0 };
                         let rescan_r = f.target(id_base + 4615, rescan_btn, "Rescan fonts", true, Role::Button);
-                        f.paint_rect(rescan_btn, 22.0, p.primary_container);
-                        f.state_layer(rescan_r, 22.0, p.on_primary_container);
+                        f.paint_rect(rescan_btn, p.corner(22.0), p.primary_container);
+                        f.state_layer(rescan_r, p.corner(22.0), p.on_primary_container);
                         f.styled_text(rescan_btn, "Rescan", p.on_primary_container, text_style(14.0, 600, 1));
                         if rescan_r.clicked {
                             self.emoji_fonts = emoji_font::discover_emoji_fonts(sys.emoji_font.as_deref());
@@ -3277,7 +3270,7 @@ impl SettingsApp {
                                 Color(0xB9, 0x1C, 0x1C, 255)
                             };
                             let err_card = Rect { x, y, width: w, height: 44.0 };
-                            f.paint_rect(err_card, 14.0, err_fg.opacity(0.14));
+                            f.paint_rect(err_card, p.corner(14.0), err_fg.opacity(0.14));
                             f.styled_text(
                                 Rect { x: x + 12.0, y: y + 10.0, width: (w - 24.0).max(40.0), height: 24.0 },
                                 err,
@@ -3383,7 +3376,7 @@ impl SettingsApp {
 
                         y += 8.0;
                         let tip_card = Rect { x, y, width: w, height: 84.0 };
-                        f.paint_rect(tip_card, 16.0, p.surface_container);
+                        f.paint_rect(tip_card, p.corner(16.0), p.surface_container);
                         f.styled_text(
                             Rect { x: x + 14.0, y: y + 12.0, width: (w - 28.0).max(40.0), height: 20.0 },
                             "Bring your own emoji font",
@@ -3437,7 +3430,7 @@ impl SettingsApp {
                                     17.0,
                                     if active { p.primary } else { p.surface_container },
                                 );
-                                f.state_layer(r, 17.0, if active { p.on_primary } else { p.on_surface });
+                                f.state_layer(r, p.corner(17.0), if active { p.on_primary } else { p.on_surface });
                                 f.styled_text(
                                     rect,
                                     label,
@@ -3458,7 +3451,7 @@ impl SettingsApp {
                         // Current directory path bar
                         let dir_text = self.emoji_browser_dir.to_string_lossy();
                         let path_bar = Rect { x, y, width: w, height: 34.0 };
-                        f.paint_rect(path_bar, 12.0, p.surface_container);
+                        f.paint_rect(path_bar, p.corner(12.0), p.surface_container);
                         f.styled_text(
                             Rect { x: x + 12.0, y: y + 7.0, width: (w - 24.0).max(40.0), height: 20.0 },
                             &dir_text,
@@ -3474,7 +3467,7 @@ impl SettingsApp {
                                 Color(0xB9, 0x1C, 0x1C, 255)
                             };
                             let err_card = Rect { x, y, width: w, height: 48.0 };
-                            f.paint_rect(err_card, 14.0, err_fg.opacity(0.14));
+                            f.paint_rect(err_card, p.corner(14.0), err_fg.opacity(0.14));
                             f.styled_text(
                                 Rect { x: x + 12.0, y: y + 12.0, width: (w - 24.0).max(40.0), height: 24.0 },
                                 err,
@@ -3520,7 +3513,7 @@ impl SettingsApp {
                                 } else {
                                     (p.surface_container, p.on_surface_variant.opacity(0.6), SystemIcon::Display)
                                 };
-                                f.paint_rect(badge, 20.0, badge_bg);
+                                f.paint_rect(badge, p.corner(20.0), badge_bg);
                                 f.paint_system_icon(badge.inset(10.0), icon, badge_fg);
                                 let title_col = if entry.is_dir || entry.emoji_info.is_some() {
                                     p.on_surface
@@ -3690,7 +3683,7 @@ impl SettingsApp {
                         let fp_state = self.fp.state.clone();
                         let card_h = if fp_state.remaining.is_some() { 132.0 } else { 112.0 };
                         let card = Rect { x, y, width: w, height: card_h };
-                        f.paint_rect(card, 20.0, p.surface_container);
+                        f.paint_rect(card, p.corner(20.0), p.surface_container);
                         let icon_box = Rect { x: x + 16.0, y: y + 20.0, width: 48.0, height: 48.0 };
                         let icon_bg = if fp_state.last_ok == Some(false) {
                             Color(120, 42, 42, 255)
@@ -3699,7 +3692,7 @@ impl SettingsApp {
                         } else {
                             p.surface_container
                         };
-                        f.paint_rect(icon_box, 24.0, icon_bg);
+                        f.paint_rect(icon_box, p.corner(24.0), icon_bg);
                         f.paint_system_icon(
                             icon_box.inset(11.0),
                             SystemIcon::Fingerprint,
@@ -3732,7 +3725,7 @@ impl SettingsApp {
                             let done = 5usize.saturating_sub(rem.min(5)) as f32;
                             let frac = (done / 5.0).clamp(0.08, 1.0);
                             let track = Rect { x: x + 16.0, y: y + 104.0, width: w - 32.0, height: 8.0 };
-                            f.paint_rect(track, 4.0, p.outline);
+                            f.paint_rect(track, p.corner(4.0), p.outline);
                             f.paint_rect(
                                 Rect { x: track.x, y: track.y, width: track.width * frac, height: track.height },
                                 4.0,
@@ -3755,7 +3748,7 @@ impl SettingsApp {
                             );
                             y += 28.0;
                             let field = Rect { x: x + 16.0, y, width: w - 32.0, height: 44.0 };
-                            f.paint_rect(field, 14.0, p.surface_container);
+                            f.paint_rect(field, p.corner(14.0), p.surface_container);
                             let masked = if self.fp.state.pin_entry.is_empty() {
                                 "Enter PIN (4–12 digits)".to_string()
                             } else {
@@ -3820,7 +3813,7 @@ impl SettingsApp {
                             if fp_state.enrolled_count > 0 {
                                 let verify_rect = Rect { x, y, width: w, height: 50.0 };
                                 let verify_hit = f.target(id_base + 362, verify_rect, "Test fingerprint match", !fp_state.busy, Role::Button);
-                                f.paint_rect(verify_rect, 25.0, p.primary_container);
+                                f.paint_rect(verify_rect, p.corner(25.0), p.primary_container);
                                 f.styled_text(
                                     verify_rect,
                                     if fp_state.busy_kind == Some(fingerprint::FpOpKind::Verify) {
@@ -3838,7 +3831,7 @@ impl SettingsApp {
 
                                 let del_rect = Rect { x, y, width: w, height: 48.0 };
                                 let del_hit = f.target(id_base + 365, del_rect, "Delete enrolled fingerprints", !fp_state.busy, Role::Button);
-                                f.paint_rect(del_rect, 24.0, Color(110, 38, 38, 255));
+                                f.paint_rect(del_rect, p.corner(24.0), Color(110, 38, 38, 255));
                                 f.styled_text(
                                     del_rect,
                                     if fp_state.busy_kind == Some(fingerprint::FpOpKind::Delete) {
@@ -3896,7 +3889,7 @@ impl SettingsApp {
                                 );
                                 y += 34.0;
                                 let field = Rect { x: x + 16.0, y, width: w - 32.0, height: 46.0 };
-                                f.paint_rect(field, 14.0, p.surface_container);
+                                f.paint_rect(field, p.corner(14.0), p.surface_container);
                                 let masked = if self.lock_entry.is_empty() {
                                     "Enter current secret".to_string()
                                 } else {
@@ -4016,7 +4009,7 @@ impl SettingsApp {
                                 );
                                 y += 34.0;
                                 let field = Rect { x: x + 16.0, y, width: w - 32.0, height: 46.0 };
-                                f.paint_rect(field, 14.0, p.surface_container);
+                                f.paint_rect(field, p.corner(14.0), p.surface_container);
                                 let shown = if self.lock_entry.is_empty() {
                                     if target == LockMethod::Pin { "New PIN" } else { "New password" }.to_string()
                                 } else if target == LockMethod::Password {
@@ -4355,7 +4348,7 @@ impl SettingsApp {
                             let cr = Rect { x: x + i as f32 * (cw + 8.0), y, width: cw, height: 40.0 };
                             let active = sys.clock_pos == *pos;
                             let r = f.target(id_base + 440 + i as u64, cr, lbl, true, Role::Radio);
-                            f.paint_rect(cr, 20.0, if active { p.primary } else { p.card_elevated });
+                            f.paint_rect(cr, p.corner(20.0), if active { p.primary } else { p.card_elevated });
                             f.styled_text(cr, lbl, if active { p.on_primary } else { p.on_surface }, text_style(13.5, 500, 1));
                             if r.clicked {
                                 sys.clock_pos = *pos;
@@ -4383,9 +4376,9 @@ impl SettingsApp {
                         let device_name = self.device_name.as_deref().unwrap_or(&ctx.device.device_name);
                         // Device details
                         let hero = Rect { x, y, width: w, height: 106.0 };
-                        f.paint_rect(hero, 24.0, p.card_elevated);
+                        f.paint_rect(hero, p.corner(24.0), p.card_elevated);
                         let badge = Rect { x: hero.x + 18.0, y: hero.y + 25.0, width: 56.0, height: 56.0 };
-                        f.paint_rect(badge, 28.0, p.primary_container);
+                        f.paint_rect(badge, p.corner(28.0), p.primary_container);
                         f.paint_system_icon(badge.inset(12.0), SystemIcon::PhoneInfo, p.on_primary_container);
                         f.styled_text(Rect { x: hero.x + 88.0, y: hero.y + 20.0, width: hero.width - 104.0, height: 26.0 }, device_name, p.on_surface, text_style(20.0, 600, 0));
                         f.styled_text(Rect { x: hero.x + 88.0, y: hero.y + 48.0, width: hero.width - 104.0, height: 18.0 }, &ctx.device.model, p.on_surface_variant, text_style(13.0, 400, 0));
@@ -4458,39 +4451,24 @@ impl SettingsApp {
         let rb = phone_motion::turn(f, appbar, self.phone_entrance, |f| {
             let elev_t = smoothstep(0.55, 1.0, collapse);
             f.paint_rect(appbar, 0., if p.metro { p.settings_bg } else { p.settings_bg.mix(p.surface_container, elev_t) });
-            let back_r = Rect {
-                x: bounds.x + 8.0,
-                y: bounds.y + 6.0,
-                width: 44.0,
-                height: 44.0,
+            let back_r = if p.metro {
+                bhoo::systems::metro::rect(bounds.x + 4., bounds.y, 100., 40.)
+            } else {
+                bhoo::systems::metro::rect(bounds.x + 8., bounds.y + 6., 44., 44.)
             };
             let rb = f.target(id_base + 100, back_r, "Navigate up", true, Role::Button);
+            if p.metro {
+                phone_home::heading(f, appbar, title, p, collapse);
+                f.state_layer(rb, 0., p.on_surface);
+                return rb;
+            }
             f.state_layer(rb, 22.0, p.on_surface);
             f.paint_system_icon(back_r.inset(11.0), SystemIcon::Back, p.on_surface);
 
             let title_x = lerp(bounds.x + 24.0, bounds.x + 60.0, collapse);
             let title_y = lerp(bounds.y + 76.0, bounds.y + 15.0, collapse);
             let avail_w = (bounds.width - (title_x - bounds.x) - 16.0).max(80.0);
-            if p.metro {
-                use bhoo::systems::metro::rect;
-                let x = bounds.x + 16.;
-                let w = bounds.width - 32.;
-                let heading = title.to_lowercase();
-                f.styled_text(rect(x + 40., bounds.y + 6., w - 40., 44.),
-                    "SETTINGS", p.primary, text_style(15., 600, 0));
-                let size = (w / (heading.chars().count() as f32 * 0.51)).clamp(20., 38.);
-                let compact = smoothstep(0.35, 0.9, collapse);
-                if compact < 1. {
-                    f.within(appbar, |f| {
-                        f.styled_text(rect(x, bounds.y + 48., w, 52.),
-                            &heading, p.on_surface.opacity(1. - compact), text_style(size, 300, 0));
-                    });
-                }
-                if compact > 0. {
-                    f.styled_text(rect(x + 135., bounds.y + 6., (w - 135.).max(0.), 44.),
-                        &heading, p.on_surface.opacity(compact), text_style(18., 400, 0));
-                }
-            } else if collapse <= 0.005 {
+            if collapse <= 0.005 {
                 f.styled_text(
                     Rect {
                         x: title_x,
@@ -4614,7 +4592,7 @@ impl SettingsApp {
             p.outline
         };
         let fill_color = if p.dark { p.surface_container } else { p.card_pure };
-        f.paint_rect(box_rect, 12.0, border_color);
+        f.paint_rect(box_rect, p.corner(12.0), border_color);
         f.paint_rect(box_rect.inset(border_w), (12.0 - border_w).max(0.0), fill_color);
 
         let masked = "•".repeat(self.wifi_password.chars().count());
@@ -4648,7 +4626,7 @@ impl SettingsApp {
             self.wifi_advanced_open = !self.wifi_advanced_open;
             f.continuous(card);
         }
-        f.state_layer(response, 12.0, p.on_surface);
+        f.state_layer(response, p.corner(12.0), p.on_surface);
         let label = if advanced_open { "Advanced options  ▴" } else { "Advanced options  ▾" };
         f.styled_text(advanced, label, p.on_surface, text_style(14.0, 500, 0));
         if advanced_open {
@@ -4660,11 +4638,11 @@ impl SettingsApp {
         let cancel = Rect { x: connect.x - 84.0, y: connect.y, width: 76.0, height: 40.0 };
         let can_connect = saved || !self.wifi_password.is_empty();
         let cancel_resp = f.target(id + 52, cancel, "Cancel", true, Role::Button);
-        f.state_layer(cancel_resp, 20.0, p.primary);
+        f.state_layer(cancel_resp, p.corner(20.0), p.primary);
         let connect_resp = f.target(id + 53, connect, "Connect", can_connect, Role::Button);
-        f.paint_rect(connect, 20.0, if can_connect { p.primary } else { p.surface_container });
+        f.paint_rect(connect, p.corner(20.0), if can_connect { p.primary } else { p.surface_container });
         if can_connect {
-            f.state_layer(connect_resp, 20.0, p.on_primary);
+            f.state_layer(connect_resp, p.corner(20.0), p.on_primary);
         }
         f.styled_text(cancel, "Cancel", p.primary, text_style(14.0, 500, 1));
         f.styled_text(connect, "Connect", if can_connect { p.on_primary } else { p.on_surface_variant }, text_style(14.0, 600, 1));
@@ -4802,7 +4780,7 @@ impl SettingsApp {
             return action;
         }
 
-        let card_w = (bounds.width - 40.0).min(340.0);
+        let card_w = if p.metro { bounds.width.min(560.) } else { (bounds.width - 40.0).min(340.0) };
         let card_h = match self.dialog {
             SettingsDialog::SystemStyle => 80. + ShellStyle::ALL.len() as f32 * 52.,
             SettingsDialog::PrivateDns => 348.0,
@@ -4814,7 +4792,7 @@ impl SettingsApp {
         };
         let card = Rect {
             x: bounds.x + (bounds.width - card_w) * 0.5,
-            y: bounds.y + (bounds.height - card_h) * 0.5,
+            y: if p.metro { bounds.y } else { bounds.y + (bounds.height - card_h) * 0.5 },
             width: card_w,
             height: card_h,
         };
@@ -4828,8 +4806,12 @@ impl SettingsApp {
             );
             f.push_layer(bounds, e);
         }
-        f.elevation(card, 28.0, 4);
-        f.paint_rect(card, 28.0, p.card_pure);
+        if p.metro {
+            f.paint_rect(card, 0., p.card_pure);
+        } else {
+            f.elevation(card, 28.0, 4);
+            f.paint_rect(card, 28.0, p.card_pure);
+        }
 
         match self.dialog {
             SettingsDialog::SystemStyle => {

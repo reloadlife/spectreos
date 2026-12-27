@@ -107,7 +107,23 @@ pub fn paint_pref_switch(
         if response.clicked {
             *on = !*on;
         }
-        let text_w = (bounds.width - if p.metro { 84. } else { 72. }).max(40.);
+        if p.metro {
+            let text = Rect { width: full.width - 78., ..full };
+            // Reserve the entire switch gutter. Use the WP8 state label when
+            // an explanation would be clipped on a narrow phone.
+            let state = if *on { "On" } else { "Off" };
+            let detail = subtitle.filter(|s| {
+                f.text_width(s, text_style(14., 400, 0)) <= text.width - 34.
+            }).unwrap_or(state);
+            crate::phone_home::preference(f, text, title, detail, p);
+            let pill = Rect {
+                x: bounds.x + bounds.width - 57., y: bounds.y + (bounds.height - 28.) * 0.5,
+                width: 50., height: 28.,
+            };
+            paint_switch_indicator(f, id, pill, *on, true, p);
+            return;
+        }
+        let text_w = (bounds.width - 72.).max(40.);
         if let Some(sub) = subtitle {
             f.styled_text(
                 Rect {
@@ -258,12 +274,8 @@ pub fn paint_pref_row(
         height: bounds.height,
     };
     f.preference_row_at(id, full, title, Role::ListItem, p.on_surface, |f, _| {
-        if p.metro && full.height >= 54. && title.chars().count() as f32 * 13. < bounds.width {
-            use bhoo::systems::metro::{Phone, controls::Plane, wp8};
-            let mut ui = Phone::new(p.primary);
-            let plane = if p.dark { Plane::Dark } else { Plane::Light };
-            wp8::settings_row(&mut ui, full, title, summary, plane, ());
-            f.replay_paint(&ui.commands);
+        if p.metro {
+            crate::phone_home::preference(f, full, title, summary, p);
             return;
         }
         f.styled_text(
@@ -293,7 +305,7 @@ pub fn paint_pref_row(
 
 /// High-res Android 13 illustrated System Navigation hero figure (uses crisp 96x96 icons + vector bezel).
 pub fn paint_navigation_figure(f: &mut Frame<'_>, card: Rect, mode: NavMode, p: &Palette) {
-    f.paint_rect(card, 24.0, p.card_elevated);
+    f.paint_rect(card, p.corner(24.0), p.card_elevated);
     let phone_w = 104.0;
     let phone_h = 112.0;
     let px = card.x + (card.width - phone_w) * 0.5;
@@ -433,7 +445,7 @@ pub fn paint_lock_notif_figure(
     clock: &str,
     p: &Palette,
 ) {
-    f.paint_rect(card, 24.0, p.card_elevated);
+    f.paint_rect(card, p.corner(24.0), p.card_elevated);
     let phone_w = 136.0;
     let phone_h = 114.0;
     let px = card.x + (card.width - phone_w) * 0.5;

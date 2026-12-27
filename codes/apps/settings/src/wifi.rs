@@ -274,7 +274,7 @@ impl WifiPanel {
             width: r.width - 44.,
             height: 48.,
         };
-        f.paint_rect(field, 14., p.surface_container);
+        f.paint_rect(field, p.corner(14.), p.surface_container);
         f.styled_text(
             field,
             &"•".repeat(self.entry.chars().count()),
@@ -567,7 +567,7 @@ impl WifiPanel {
             width: w,
             height: 76.,
         };
-        f.paint_rect(group, 24., p.surface_container);
+        f.paint_rect(group, p.corner(24.), p.surface_container);
         let section = w / 3.;
         let simulated = sys.wifi_simulated;
         let actions = [
@@ -748,9 +748,9 @@ fn details(network: &WifiNetwork) -> Vec<(SystemIcon, &'static str, String)> {
 }
 
 fn button(f: &mut Frame<'_>, id: u64, r: Rect, label: &str, p: &Palette) -> bool {
-    f.paint_rect(r, 24., p.surface_container);
+    f.paint_rect(r, p.corner(24.), p.surface_container);
     let response = f.target(id, r, label, true, Role::Button);
-    f.state_layer(response, 24., p.primary);
+    f.state_layer(response, p.corner(24.), p.primary);
     f.styled_text(r, label, p.primary, text_style(15., 600, 1));
     response.clicked
 }

@@ -600,7 +600,7 @@ impl Monitor {
         let Rect { x, y, width, .. } = bounds;
         let panel_h = self.panel_height();
         let panel = Rect { x, y, width, height: panel_h };
-        f.paint_rect(panel, 18.0, p.card_elevated);
+        f.paint_rect(panel, p.corner(18.0), p.card_elevated);
 
         let core_count = self.cores.len();
         let cpu_title = if core_count == 1 {
@@ -668,7 +668,7 @@ impl Monitor {
         label(f, Rect { x, y: header_y, width, height: 28.0 }, "Running apps", p.on_surface, 19.0, 0);
         let button = Rect { x: x + width - 44.0, y: header_y - 8.0, width: 44.0, height: 44.0 };
         let sort = f.target(id + 539, button, "Sort running apps", true, Role::Button);
-        f.state_layer(sort, 22.0, p.on_surface);
+        f.state_layer(sort, p.corner(22.0), p.on_surface);
         f.paint_system_icon(button.inset(11.0), SystemIcon::Tune, p.on_surface);
 
         let total_ram_mib = self.mem.total_mib();
@@ -705,9 +705,9 @@ impl Monitor {
             }
             let row_y = list_top + offset;
             let row = Rect { x, y: row_y, width, height: ROW_HEIGHT };
-            f.paint_rect(Rect { height: ROW_HEIGHT - 4.0, ..row }, 13.0, p.card_elevated);
+            f.paint_rect(Rect { height: ROW_HEIGHT - 4.0, ..row }, p.corner(13.0), p.card_elevated);
             let icon = Rect { x: x + 9.0, y: row_y + 9.0, width: 32.0, height: 32.0 };
-            f.paint_rect(icon, 10.0, p.primary_container);
+            f.paint_rect(icon, p.corner(10.0), p.primary_container);
             f.paint_system_icon(icon.inset(7.0), proc.icon, p.on_primary_container);
             let info = Rect { x: x + 50.0, y: row_y + 4.0, width: width - 124.0, height: 23.0 };
             label(f, info, &proc.name, p.on_surface, 15.0, 0);
@@ -728,8 +728,8 @@ impl Monitor {
                     true,
                     Role::Button,
                 );
-                f.paint_rect(stop.inset(4.0), 16.0, p.primary_container);
-                f.state_layer(target, 16.0, p.on_primary_container);
+                f.paint_rect(stop.inset(4.0), p.corner(16.0), p.primary_container);
+                f.state_layer(target, p.corner(16.0), p.on_primary_container);
                 label(f, stop, "Stop", p.on_primary_container, 13.0, 1);
                 if target.clicked {
                     #[cfg(target_os = "linux")]
@@ -745,7 +745,7 @@ impl Monitor {
                     f.wake_at(now + 0.15);
                 }
             } else {
-                f.paint_rect(stop.inset(6.0), 14.0, p.surface_container);
+                f.paint_rect(stop.inset(6.0), p.corner(14.0), p.surface_container);
                 label(f, stop, "Sys", p.on_surface_variant, 11.0, 1);
             }
         }
@@ -784,7 +784,7 @@ impl Monitor {
         let dismiss = f.without_pointer_input(over_sheet, |f| {
             f.target(id, bounds, "Dismiss sort options", true, Role::Button)
         });
-        f.paint_rect(sheet, 24.0, p.card_elevated);
+        f.paint_rect(sheet, p.corner(24.0), p.card_elevated);
         f.paint_rect(
             Rect { x: sheet.x + (width - 32.0) / 2.0, y: sheet.y + 9.0, width: 32.0, height: 4.0 },
             2.0,

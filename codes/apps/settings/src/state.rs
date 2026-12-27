@@ -385,6 +385,13 @@ pub struct Palette {
     pub dark: bool,
 }
 
+impl Palette {
+    /// Settings panels and controls have square edges in both Metro styles.
+    pub(crate) fn corner(&self, radius: f32) -> f32 {
+        if self.metro { 0. } else { radius }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct WifiPassword(pub String);
 
@@ -825,7 +832,9 @@ impl SystemState {
             p.on_primary = WHITE;
             p.surface_container = if p.dark { Color(55, 55, 55, 255) } else { Color(220, 220, 220, 255) };
             p.card_pure = p.surface_container;
-            p.card_elevated = p.surface_container;
+            p.card_elevated = if p.dark { Color(30, 30, 30, 255) } else { Color(240, 240, 240, 255) };
+            p.primary_container = p.primary;
+            p.on_primary_container = WHITE;
         }
         p
     }
