@@ -51,7 +51,7 @@ impl Image {
             return None;
         }
         let id = NEXT_IMAGE_ID
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
             .ok()?;
         Some(Self {
             id,
