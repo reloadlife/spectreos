@@ -2,6 +2,12 @@
 
 All notable changes to SpectreOS Wallpaper & Style (`spectre-wallpaper`) and the bundled Live Wallpaper engine (`spectre-live-wallpaper`) are documented in this file.
 
+## [0.3.1](https://github.com/spectre-oss/spectreos/compare/wallpaper-v0.3.0...wallpaper-v0.3.1) (2026-12-28)
+
+### Bug Fixes
+
+* **wisp:** use Libbhoo Windows Phone 8 Start and preserve tile motion through editing ([6171a53](https://github.com/spectre-oss/spectreos/commit/6171a53b80906959e39cb6f809066394412e822b))
+
 ## [0.3.0](https://github.com/spectre-oss/spectreos/compare/wallpaper-v0.2.0...wallpaper-v0.3.0) (2026-12-27)
 
 ### Features
