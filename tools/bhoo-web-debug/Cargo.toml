@@ -10,7 +10,7 @@ description = "Debug-only WebAssembly browser workbench for libbhoo apps (Files,
 crate-type = ["cdylib"]
 
 [features]
-default = ["files", "settings", "calendar", "keyboard", "notifications", "updater", "wallpaper"]
+default = ["files", "settings", "calendar", "keyboard", "notifications", "updater", "wallpaper", "phone"]
 files = ["dep:spectre-files"]
 settings = ["dep:spectre-settings"]
 calendar = ["dep:spectre-calendar"]
@@ -18,6 +18,7 @@ keyboard = ["dep:spectre-keyboard"]
 notifications = ["dep:wisp"]
 updater = ["dep:spectre-updater", "dep:spectre-polkit", "dep:spectre-keyboard"]
 wallpaper = ["dep:spectre-wallpaper"]
+phone = ["dep:spectre-phone"]
 
 [dependencies]
 bhoo = { package = "libbhoo", version = "0.6.0", default-features = false }
@@ -29,6 +30,7 @@ wisp = { path = "../../codes/apps/wisp", default-features = false, optional = tr
 spectre-polkit = { path = "../../codes/apps/polkit", default-features = false, optional = true }
 spectre-updater = { path = "../../codes/apps/updater", default-features = false, optional = true }
 spectre-wallpaper = { path = "../../codes/apps/wallpaper", default-features = false, optional = true }
+spectre-phone = { path = "../../codes/apps/phone", default-features = false, optional = true }
 
 [patch.crates-io]
 libbhoo = { path = "../../codes/libs/libbhoo" }

@@ -1,0 +1,52 @@
+[
+  {
+    "id": "phone-dial-and-call-sip",
+    "name": "Dial & Place SIP Call",
+    "app": "phone",
+    "pinned": true,
+    "resetBefore": true,
+    "steps": [
+      { "type": "tapNode", "label": "1" },
+      { "type": "tapNode", "label": "0" },
+      { "type": "tapNode", "label": "0" },
+      { "type": "tapNode", "label": "1" },
+      { "type": "assertState", "path": "dialText", "expected": "1001" },
+      { "type": "tapNode", "label": "Call" },
+      { "type": "wait", "ms": 300 },
+      { "type": "assertState", "path": "inCall", "expected": "true" },
+      { "type": "tapNode", "label": "Mute" },
+      { "type": "assertState", "path": "muted", "expected": "true" },
+      { "type": "tapNode", "label": "Hold" },
+      { "type": "assertState", "path": "onHold", "expected": "true" },
+      { "type": "tapNode", "label": "End Call" },
+      { "type": "assertState", "path": "inCall", "expected": "false" }
+    ]
+  },
+  {
+    "id": "phone-switch-tabs-and-sip-accounts",
+    "name": "SIP Accounts & Tabs",
+    "app": "phone",
+    "pinned": true,
+    "resetBefore": true,
+    "steps": [
+      { "type": "tapNode", "label": "Recents" },
+      { "type": "assertState", "path": "tab", "expected": "recents" },
+      { "type": "tapNode", "label": "Contacts" },
+      { "type": "assertState", "path": "tab", "expected": "contacts" },
+      { "type": "tapNode", "label": "SIP" },
+      { "type": "assertState", "path": "tab", "expected": "sip" },
+      { "type": "assertState", "path": "sipAccountCount", "expected": ">=1" }
+    ]
+  },
+  {
+    "id": "phone-toggle-line-cellular",
+    "name": "Switch Line to Cellular",
+    "app": "phone",
+    "pinned": true,
+    "resetBefore": true,
+    "steps": [
+      { "type": "tapNode", "label": "Switch line" },
+      { "type": "assertState", "path": "activeLine", "expected": "cellular" }
+    ]
+  }
+]

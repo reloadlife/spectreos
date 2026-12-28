@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Phone
+GenericName=Phone & SIP Dialer
+Comment=Make cellular and SIP VoIP calls on SpectreOS using spectre-telephony
+Exec=spectre-phone %u
+Icon=org.spectreos.Phone
+Terminal=false
+Categories=Network;Telephony;
+Keywords=phone;dialer;call;sip;voip;telephony;cellular;sim;contacts;
+MimeType=x-scheme-handler/tel;x-scheme-handler/sip;x-scheme-handler/sips;
+StartupNotify=true
+StartupWMClass=org.spectreos.Phone

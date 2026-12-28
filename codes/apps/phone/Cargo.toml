@@ -1,0 +1,35 @@
+[package]
+name = "spectre-phone"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+description = "SpectreOS Phone & SIP VoIP dialer built on libbhoo and spectre-telephony."
+
+[lib]
+name = "spectre_phone"
+path = "src/lib.rs"
+
+[features]
+default = []
+wayland = ["bhoo/wayland"]
+
+[dependencies]
+bhoo = { package = "libbhoo", version = "0.6.0", default-features = false }
+spectre-telephony = { path = "../../libs/spectre-telephony" }
+
+[[bin]]
+name = "spectre-phone"
+path = "src/main.rs"
+required-features = ["wayland"]
+
+[patch.crates-io]
+libbhoo = { path = "../../libs/libbhoo" }
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.test]
+debug = 0
+incremental = false

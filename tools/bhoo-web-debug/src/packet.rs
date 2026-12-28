@@ -26,7 +26,11 @@ pub fn encode_packet(ui: &Ui, commands: &[DrawCommand], scene: u32, packet: &mut
     packet.clear();
     u32v(packet, 0x42484f4f);
     u32v(packet, 1);
-    u32v(packet, commands.len() as u32);
+    let emitted_count = commands
+        .iter()
+        .filter(|c| !matches!(c, DrawCommand::GlassLens(_) | DrawCommand::WaveSweep(_)))
+        .count();
+    u32v(packet, emitted_count as u32);
     u32v(packet, u32::from(ui.needs_redraw()));
     packet.extend_from_slice(&ui.next_wakeup().unwrap_or(-1.0).to_le_bytes());
     u32v(packet, ui.semantics().len() as u32);
@@ -275,6 +279,7 @@ pub fn encode_packet(ui: &Ui, commands: &[DrawCommand], scene: u32, packet: &mut
                 f32v(packet, *radius);
             }
             DrawCommand::PopLayer => u32v(packet, 23),
+            DrawCommand::GlassLens(_) | DrawCommand::WaveSweep(_) => {}
         }
     }
     for node in ui.semantics() {

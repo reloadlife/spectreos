@@ -1,0 +1,16 @@
+# SpectreOS Phone app Cargo commands (`cargo test-web`, `cargo dev`, `cargo release`, `cargo app-clean`, …).
+
+[alias]
+dev = "run --quiet --manifest-path ../../../tools/spectre-xtask/Cargo.toml --target-dir ../../../dist/cargo/xtask -- build --app phone"
+release = "run --quiet --manifest-path ../../../tools/spectre-xtask/Cargo.toml --target-dir ../../../dist/cargo/xtask -- release --app phone"
+app-build = "run --quiet --manifest-path ../../../tools/spectre-xtask/Cargo.toml --target-dir ../../../dist/cargo/xtask -- build --app phone"
+app-release = "run --quiet --manifest-path ../../../tools/spectre-xtask/Cargo.toml --target-dir ../../../dist/cargo/xtask -- release --app phone"
+app-check = "run --quiet --manifest-path ../../../tools/spectre-xtask/Cargo.toml --target-dir ../../../dist/cargo/xtask -- check --app phone"
+app-test = "run --quiet --manifest-path ../../../tools/spectre-xtask/Cargo.toml --target-dir ../../../dist/cargo/xtask -- test --app phone"
+app-run = "run --quiet --manifest-path ../../../tools/spectre-xtask/Cargo.toml --target-dir ../../../dist/cargo/xtask -- run --app phone"
+app-clean = "run --quiet --manifest-path ../../../tools/spectre-xtask/Cargo.toml --target-dir ../../../dist/cargo/xtask -- clean --app phone"
+clean-all = "run --quiet --manifest-path ../../../tools/spectre-xtask/Cargo.toml --target-dir ../../../dist/cargo/xtask -- clean --app phone"
+test-web = "run --quiet --manifest-path ../../../tools/spectre-xtask/Cargo.toml --target-dir ../../../dist/cargo/xtask -- test-web --app phone"
+test-web-watch = "run --quiet --manifest-path ../../../tools/spectre-xtask/Cargo.toml --target-dir ../../../dist/cargo/xtask -- test-web-watch --app phone"
+test-web-check = "run --quiet --manifest-path ../../../tools/spectre-xtask/Cargo.toml --target-dir ../../../dist/cargo/xtask -- test-web-check --app phone"
+app-help = "run --quiet --manifest-path ../../../tools/spectre-xtask/Cargo.toml --target-dir ../../../dist/cargo/xtask -- help"

@@ -150,12 +150,12 @@ if [[ -z "$toplevel" ]]; then
     rsync -a --exclude=target --exclude=.git --exclude='.state.json*' "$@" || rc=$?
     [[ $rc -eq 0 || $rc -eq 24 ]] || return "$rc"
   }
-  for app in wisp wallpaper updater polkit keyboard settings files calendar; do
+  for app in wisp wallpaper updater phone polkit keyboard settings files calendar; do
     if [[ -d "$repo/codes/apps/$app" ]]; then
       rsync_safe "$repo/codes/apps/$app" "$work/src/codes/apps/"
     fi
   done
-  for libdir in libbhoo libbhoo-wayland spectre-sdk; do
+  for libdir in libbhoo libbhoo-wayland spectre-sdk spectre-telephony; do
     if [[ -d "$repo/codes/libs/$libdir" ]]; then
       rsync_safe "$repo/codes/libs/$libdir" "$work/src/codes/libs/"
     fi

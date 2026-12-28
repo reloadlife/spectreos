@@ -1,0 +1,25 @@
+[package]
+name = "spectre-telephony"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "SpectreOS pure-Rust telephony and SIP VoIP stack (SIP, SDP, RTP/RTCP, SRTP, STUN/TURN/ICE, G.711/L16/DTMF, Conference Bridge, Presence/IM, and Cellular ModemManager bridge)."
+repository = "https://github.com/spectre-oss/spectreos"
+homepage = "https://spectre-oss.github.io/spectreos/"
+readme = "README.md"
+keywords = ["spectreos", "sip", "voip", "telephony", "rtp"]
+categories = ["network-programming", "multimedia::audio"]
+
+[lib]
+name = "spectre_telephony"
+path = "src/lib.rs"
+
+[dependencies]
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.test]
+debug = 0
+incremental = false

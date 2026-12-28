@@ -254,3 +254,13 @@ Shiraz Core's Rust GPU/2D graphics backend (`codes/shiraz-core/rust/crates/host/
 ### AndroidX ConstraintLayout cycle oscillators
 
 Bhoo's Rust MotionLayout adapts period normalization, phase integration, and built-in waveforms from AndroidX ConstraintLayout's `Oscillator.java` and `KeyCycleOscillator.java`, Copyright (C) 2020 The Android Open Source Project. The port also adapts time-phase advancement and waveforms from AndroidX's `TimeCycleSplineSet.java` and `ViewTimeCycle.java`, Copyright (C) 2020 The Android Open Source Project. The Rust port uses Bhoo's property tracks and render timeline. [Pinned source](https://github.com/androidx/constraintlayout/tree/9cd4b5a4079a14175f91dc897abd83270799364a/constraintlayout/core/src/main/java/androidx/constraintlayout/core/motion/utils), [Apache License 2.0](codes/libs/libbhoo/docs/reference-licenses/compose-material3/LICENSE.txt)
+
+## PJSIP / PJPROJECT (reference for telephony and SIP architecture)
+
+`codes/libs/spectre-telephony` (`spectre-telephony`) was designed after studying the layered multimedia communication and SIP architecture of [PJSIP / PJPROJECT](https://www.pjsip.org/) (`pjlib`, `pjnath`, `pjsip`, `pjmedia`, and `pjsua-lib`):
+
+- Upstream repository: [pjsip/pjproject](https://github.com/pjsip/pjproject)
+- Studied revision: `85bd1f5c2e1227eb73ae6ffac65b52947e580f25`
+- Copyright (C) Teluu Inc. and Benny Prijono.
+- License: GNU General Public License v2 or later (GPL-2.0-or-later), dual-licensed commercially by Teluu Inc.
+- Usage & compliance notes: the upstream clone lives in the ignored `context/pjproject` directory and is not redistributed. No C/C++ source code from PJPROJECT is copied or linked into `spectre-telephony`; all SIP, SDP, RTP/RTCP, SRTP, STUN/TURN/ICE, codec, conference bridge, presence, and user-agent modules are independently implemented in pure Rust under `GPL-3.0-only` (compatible with GPL-2.0-or-later). No endorsement by Teluu Inc. is implied.

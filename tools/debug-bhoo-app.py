@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEBUG_CRATE = ROOT / "tools" / "bhoo-web-debug"
 WEB_DIR = DEBUG_CRATE / "web"
 PAINTER_JS = ROOT / "codes" / "apps" / "bhoo-web" / "site" / "canvas-painter.js"
-ALL_APPS = ("files", "settings", "calendar", "keyboard", "notifications", "updater", "wallpaper")
+ALL_APPS = ("files", "settings", "calendar", "keyboard", "notifications", "updater", "wallpaper", "phone")
 
 
 def parse_apps(raw: str) -> list[str]:

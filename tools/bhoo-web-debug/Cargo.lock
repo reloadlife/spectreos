@@ -49,6 +49,7 @@ dependencies = [
  "spectre-calendar",
  "spectre-files",
  "spectre-keyboard",
+ "spectre-phone",
  "spectre-polkit",
  "spectre-settings",
  "spectre-updater",
@@ -640,6 +641,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "spectre-phone"
+version = "0.1.0"
+dependencies = [
+ "libbhoo 0.6.0",
+ "spectre-telephony",
+]
+
+[[package]]
 name = "spectre-polkit"
 version = "0.1.0"
 dependencies = [
@@ -659,6 +668,10 @@ version = "0.14.3"
 dependencies = [
  "libbhoo 0.6.0",
 ]
+
+[[package]]
+name = "spectre-telephony"
+version = "0.1.0"
 
 [[package]]
 name = "spectre-updater"

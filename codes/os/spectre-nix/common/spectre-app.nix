@@ -47,6 +47,20 @@ let
           $out/share/icons/hicolor/scalable/apps/org.spectreos.Updater.svg
       '';
     };
+    phone = {
+      pname = "spectre-phone";
+      version = readAppVersion "phone" "0.1.0";
+      features = [ "wayland" ];
+      libs = [ libglvnd mesa wayland libxkbcommon ];
+      bins = [ "spectre-phone" ];
+      extraPath = "/run/current-system/sw/bin";
+      postInstallAssets = ''
+        install -Dm644 codes/apps/phone/assets/org.spectreos.Phone.desktop \
+          $out/share/applications/org.spectreos.Phone.desktop
+        install -Dm644 codes/apps/phone/assets/org.spectreos.Phone.svg \
+          $out/share/icons/hicolor/scalable/apps/org.spectreos.Phone.svg
+      '';
+    };
     polkit = {
       pname = "spectre-polkit";
       version = readAppVersion "polkit" "0.1.0";

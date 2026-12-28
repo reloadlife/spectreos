@@ -93,6 +93,16 @@ const APPS: &[AppSpec] = &[
         test_args: &["--lib"],
         run_args: Some(&["--features", "wayland"]),
     },
+    AppSpec {
+        name: "phone",
+        dir: "codes/apps/phone",
+        web_slug: "phone",
+        dev_args: &["--features", "wayland"],
+        release_args: &["--release", "--features", "wayland"],
+        check_args: &["--all-targets", "--features", "wayland"],
+        test_args: &["--lib"],
+        run_args: Some(&["--features", "wayland"]),
+    },
 ];
 
 fn repo_root() -> PathBuf {

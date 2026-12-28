@@ -65,7 +65,7 @@ import (mobile + "/lib/eval-with-configuration.nix") (evalArgs // {
           shabnam-fonts = pkgs.buildPackages.shabnam-fonts;
         };
         bundledApps = lib.genAttrs [
-          "wisp" "wallpaper" "updater" "polkit" "keyboard" "settings" "files"
+          "wisp" "wallpaper" "updater" "phone" "polkit" "keyboard" "settings" "files"
         ] (app: if src != null then callApp app else null);
         appVersions = lib.mapAttrs (_: package: package.version) bundledApps // {
           calendar = lib.removeSuffix "\n" (builtins.readFile (src + "/codes/apps/calendar/.version"));
@@ -86,6 +86,7 @@ import (mobile + "/lib/eval-with-configuration.nix") (evalArgs // {
           wispPackage = bundledApps.wisp;
           wallpaperPackage = bundledApps.wallpaper;
           updaterPackage = bundledApps.updater;
+          phonePackage = bundledApps.phone;
           polkitPackage = bundledApps.polkit;
           keyboardPackage = bundledApps.keyboard;
           settingsPackage = bundledApps.settings;

@@ -25,6 +25,8 @@ enum AppKind {
     Updater,
     #[cfg(feature = "wallpaper")]
     Wallpaper,
+    #[cfg(feature = "phone")]
+    Phone,
 }
 
 impl AppKind {
@@ -44,6 +46,8 @@ impl AppKind {
             Self::Updater => "updater",
             #[cfg(feature = "wallpaper")]
             Self::Wallpaper => "wallpaper",
+            #[cfg(feature = "phone")]
+            Self::Phone => "phone",
         }
     }
 
@@ -63,6 +67,8 @@ impl AppKind {
         out.push(Self::Updater);
         #[cfg(feature = "wallpaper")]
         out.push(Self::Wallpaper);
+        #[cfg(feature = "phone")]
+        out.push(Self::Phone);
         out
     }
 }
@@ -166,6 +172,9 @@ struct DebugHost {
 
     #[cfg(feature = "wallpaper")]
     wallpaper: spectre_wallpaper::WallpaperApp,
+
+    #[cfg(feature = "phone")]
+    phone: spectre_phone::PhoneApp,
 }
 
 impl DebugHost {
@@ -295,6 +304,9 @@ impl DebugHost {
 
             #[cfg(feature = "wallpaper")]
             wallpaper: spectre_wallpaper::WallpaperApp::default(),
+
+            #[cfg(feature = "phone")]
+            phone: spectre_phone::PhoneApp::default(),
         }
     }
 
@@ -396,6 +408,10 @@ impl DebugHost {
             #[cfg(feature = "wallpaper")]
             Some(AppKind::Wallpaper) => {
                 self.wallpaper = spectre_wallpaper::WallpaperApp::default();
+            }
+            #[cfg(feature = "phone")]
+            Some(AppKind::Phone) => {
+                self.phone = spectre_phone::PhoneApp::default();
             }
             None => {}
         }
@@ -500,6 +516,8 @@ pub extern "C" fn debug_back() -> u32 {
             Some(AppKind::Updater) => h.updater.back(h.last_time),
             #[cfg(feature = "wallpaper")]
             Some(AppKind::Wallpaper) => h.wallpaper.back(h.last_time),
+            #[cfg(feature = "phone")]
+            Some(AppKind::Phone) => false,
             None => false,
         };
         u32::from(handled)
@@ -1480,6 +1498,8 @@ pub extern "C" fn debug_frame(
             let updater_auth = &mut h.updater_auth;
             #[cfg(feature = "wallpaper")]
             let wallpaper = &mut h.wallpaper;
+            #[cfg(feature = "phone")]
+            let phone = &mut h.phone;
 
             ui.frame_into(input, bounds, 0.0, commands, |f| match active {
                 #[cfg(feature = "files")]
@@ -2347,6 +2367,22 @@ pub extern "C" fn debug_frame(
                     #[cfg(not(target_arch = "wasm32"))]
                     {
                         state_json = "{\"app\":\"wallpaper\"}".into();
+                    }
+                }
+
+                #[cfg(feature = "phone")]
+                Some(AppKind::Phone) => {
+                    let act = phone.show(f, dark);
+                    if !matches!(act, spectre_phone::PhoneAction::None) {
+                        frame_logs.push(format!("Phone::{act:?}"));
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        state_json = phone.debug_state_json();
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        state_json = "{\"app\":\"phone\"}".into();
                     }
                 }
 
