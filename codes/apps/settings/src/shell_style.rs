@@ -6,6 +6,14 @@ pub enum ShellStyle {
     Android,
     WindowsPhone,
     Windows8,
+    Grouped,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartGrid {
+    Free,
+    Wp8,
+    Groups,
 }
 
 #[derive(Clone, Copy)]
@@ -13,7 +21,7 @@ pub struct ShellProfile {
     pub key: &'static str,
     pub label: &'static str,
     pub tiles: bool,
-    pub grouped_start: bool,
+    pub start_grid: StartGrid,
     pub app_list: bool,
     pub action_center: bool,
     pub phone_bars: bool,
@@ -21,8 +29,19 @@ pub struct ShellProfile {
     pub phone_settings: bool,
 }
 
+impl ShellProfile {
+    pub fn grouped_start(self) -> bool {
+        self.start_grid == StartGrid::Groups
+    }
+}
+
 impl ShellStyle {
-    pub const ALL: &'static [Self] = &[Self::Android, Self::WindowsPhone, Self::Windows8];
+    pub const ALL: &'static [Self] = &[
+        Self::Android,
+        Self::WindowsPhone,
+        Self::Windows8,
+        Self::Grouped,
+    ];
 
     pub const fn profile(self) -> ShellProfile {
         match self {
@@ -30,7 +49,7 @@ impl ShellStyle {
                 key: "android",
                 label: "Android",
                 tiles: false,
-                grouped_start: false,
+                start_grid: StartGrid::Free,
                 app_list: false,
                 action_center: false,
                 phone_bars: false,
@@ -39,15 +58,21 @@ impl ShellStyle {
             },
             Self::Windows8 => ShellProfile {
                 key: "windows-8",
-                label: "Windows 8",
-                grouped_start: true,
+                label: "Windows Phone 8",
+                start_grid: StartGrid::Wp8,
+                ..Self::WindowsPhone.profile()
+            },
+            Self::Grouped => ShellProfile {
+                key: "windows-8-groups",
+                label: "Grouped Start",
+                start_grid: StartGrid::Groups,
                 ..Self::WindowsPhone.profile()
             },
             Self::WindowsPhone => ShellProfile {
                 key: "windows-phone",
                 label: "Windows Phone",
                 tiles: true,
-                grouped_start: false,
+                start_grid: StartGrid::Free,
                 app_list: true,
                 action_center: true,
                 phone_bars: true,

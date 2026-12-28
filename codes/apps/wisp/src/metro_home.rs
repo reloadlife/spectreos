@@ -42,7 +42,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         let y = phone.y + status + 8.;
         let bottom = phone.y + phone.height - nav;
         let pins = self.start_pins();
-        if self.style().grouped_start {
+        if self.style().grouped_start() {
             let view = metro::rect(
                 phone.x,
                 y - 8.,
@@ -51,18 +51,31 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             );
             return self.grouped_layout(view, pins);
         }
-        let positions = self.start_editor.positions(&pins);
+        let classic = self.style().start_grid == settings::StartGrid::Wp8;
+        let positions = if classic {
+            Vec::new()
+        } else {
+            self.start_editor.positions(&pins)
+        };
         let (apps, spans): (Vec<_>, Vec<_>) = pins.into_iter().unzip();
-        let mut cells: Vec<_> = positions
-            .iter()
-            .zip(&spans)
-            .map(|(&[col, row], &span)| {
-                let mut r = grid.at(col, row, span);
-                r.x += x;
-                r.y += y;
-                r
-            })
-            .collect();
+        let mut cells = if classic {
+            wp8::StartGrid {
+                area: metro::rect(x, y, width, (bottom - y).max(0.)),
+                gap: 6.,
+            }
+            .pack(spans.iter().copied())
+        } else {
+            positions
+                .iter()
+                .zip(&spans)
+                .map(|(&[col, row], &span)| {
+                    let mut r = grid.at(col, row, span);
+                    r.x += x;
+                    r.y += y;
+                    r
+                })
+                .collect()
+        };
         let end = cells.iter().map(|r| r.y + r.height).fold(y, f32::max);
         let limit = (end + 66. - bottom).max(0.);
         let offset = self.start_scroll.clamp(0., limit);
@@ -85,7 +98,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             {
                 let i = self
                     .start_editor
-                    .layout(false)
+                    .layout(settings::StartGrid::Free)
                     .and_then(|pins| pins.iter().position(|(a, _)| a == app))
                     .unwrap_or(index);
                 if let Some(next) = preview.get(i) {
@@ -109,7 +122,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
     }
 
     pub(super) fn start_pins(&self) -> Vec<(HomeApp, Span)> {
-        if let Some(pins) = self.start_editor.layout(self.style().grouped_start) {
+        if let Some(pins) = self.start_editor.layout(self.style().start_grid) {
             return pins
                 .iter()
                 .filter(|(app, _)| match app {
@@ -164,9 +177,14 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             apps.push(calendar);
         }
         apps.into_iter()
-            .map(|app| {
+            .enumerate()
+            .map(|(index, app)| {
                 let span = if app == HomeApp::Builtin(AppId::Calendar) {
                     Span::Wide
+                } else if self.style().start_grid == settings::StartGrid::Wp8
+                    && (2..6).contains(&index)
+                {
+                    Span::Small
                 } else {
                     Span::Square
                 };
@@ -185,7 +203,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         alpha: f32,
     ) {
         let palette = self.sys.palette();
-        let grouped = self.style().grouped_start;
+        let grouped = self.style().grouped_start();
         let background = self.sys.start_background;
         let light = !self.sys.dark_theme && background != Background::FullScreen;
         let backdrop = if light {
@@ -232,16 +250,17 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             phone.width,
             (phone.height - status - nav).max(1.),
         );
-        let settings = matches!(
-            self.app_transition,
-            AppTransition::Opening {
-                app: AppId::Settings,
-                ..
-            }
-        );
+        let staggered = self.style().start_grid != settings::StartGrid::Wp8
+            && matches!(
+                self.app_transition,
+                AppTransition::Opening {
+                    app: AppId::Settings,
+                    ..
+                }
+            );
         let turn = |cell, selected| match age {
             Some(ms) if animate && returning => wp8::arrival(ms, view, cell),
-            Some(ms) if animate && settings => wp8::departure81(ms, view, cell, selected),
+            Some(ms) if animate && staggered => wp8::departure81(ms, view, cell, selected),
             Some(ms) if animate => wp8::departure(ms, view, cell, selected),
             _ => 0.,
         };
@@ -369,7 +388,9 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                     now,
                     if animate { self.sys.anim_scale() } else { 0. },
                 );
-                for (index, tile_frame) in painted.into_iter().enumerate() {
+                for tile_frame in painted {
+                    // Sorting the selected tile to the front must not transfer its touch ID.
+                    let index = tile_frame.index;
                     let (app, rect, span) = tile_frame.tile;
                     if !visible(rect) {
                         continue;
@@ -429,6 +450,20 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                         });
                     }
                     f.paint_rect(rect, 0.0, tile_color);
+                    // Scale glyphs, captions and counters together around the tile center.
+                    // Keep the wallpaper in screen coordinates behind the moving cutout.
+                    let scale = tile_frame.face_scale;
+                    let face_scaled = scale > 0. && (scale - 1.).abs() > 0.0001;
+                    let bounds = rect;
+                    let rect = if face_scaled {
+                        let center = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+                        f.push_transform(center, [0.; 2], [scale; 2], 0.);
+                        let w = rect.width / scale;
+                        let h = rect.height / scale;
+                        metro::rect(center[0] - w * 0.5, center[1] - h * 0.5, w, h)
+                    } else {
+                        rect
+                    };
                     ui.begin_frame(tile_color);
                     if app == HomeApp::Builtin(AppId::Calendar) && span != Span::Small {
                         ui.text(
@@ -501,6 +536,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                         );
                     }
                     f.replay_paint(&ui.commands);
+                    if face_scaled {
+                        f.pop_transform();
+                    }
+                    let rect = bounds;
                     if angle > 0. || pressed {
                         f.pop_layer();
                         f.pop_transform();

@@ -3522,8 +3522,14 @@ fn metro_back_hold_switches_tasks_and_list_swipes_both_ways() {
 
 #[test]
 fn start_can_scroll_to_the_last_tile_in_every_background_mode() {
+    for style in [settings::ShellStyle::WindowsPhone, settings::ShellStyle::Windows8] {
+        check_start_scroll(style);
+    }
+}
+
+fn check_start_scroll(style: settings::ShellStyle) {
     let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
-    shell.sys.shell_style = settings::ShellStyle::WindowsPhone;
+    shell.sys.shell_style = style;
     shell.home_icons.extend(AppId::ALL.iter().enumerate().map(|(i, app)| (1, i, HomeApp::Builtin(*app))));
     let mut ui = Ui::default();
     let touch = PointerKind::Touch;
@@ -3625,7 +3631,7 @@ fn metro_display_timeout_dialog_turns_on_open_and_back() {
 fn windows_eight_groups_swipe_zoom_launch_and_restore() {
     let mut ui = Ui::default();
     let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
-    shell.sys.shell_style = settings::ShellStyle::Windows8;
+    shell.sys.shell_style = settings::ShellStyle::Grouped;
     let touch = PointerKind::Touch;
     let tap = |ui: &mut Ui, shell: &mut LauncherDemo, label: &str, time: f64| {
         let b = ui.semantics().iter().find(|node| node.enabled && node.label.as_ref() == label)
@@ -3663,10 +3669,47 @@ fn windows_eight_groups_swipe_zoom_launch_and_restore() {
 }
 
 #[test]
+fn wp8_uses_libbhoo_rectangles_for_scroll_and_launch() {
+    use bhoo::systems::metro::{self, Span, wp8};
+    let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+    shell.sys.shell_style = settings::ShellStyle::Windows8;
+    for (width, height) in [(360., 690.), (846., 411.), (411., 846.)] {
+        let view = metro::rect(0., 0., width, height);
+        let layout = shell.start_layout(view, 31., 47.);
+        assert!(layout.groups.is_empty());
+        let w = (width - 24_f32).min(620.);
+        let expected = wp8::StartGrid {
+            area: metro::rect((width - w) / 2., 39., w, height - 86.),
+            gap: 6.,
+        }.pack(shell.start_pins().into_iter().map(|(_, span)| span));
+        assert_eq!(layout.apps.iter().map(|tile| tile.1).collect::<Vec<_>>(), expected);
+        let row = &layout.apps[2..6];
+        assert!(row.iter().all(|(_, r, span)| *span == Span::Small && r.y == row[0].1.y));
+        assert_eq!(row[3].1.x + row[3].1.width, (width + w) / 2.);
+        assert!(layout.limit > 0.);
+        shell.start_scroll = layout.limit;
+        let end = shell.start_layout(view, 31., 47.);
+        assert!(end.all_apps.y + end.all_apps.height <= height - 47.);
+        assert_eq!(end.apps[0].1.y, expected[0].y - layout.limit);
+        shell.start_scroll = 0.;
+    }
+    let mut ui = Ui::default();
+    let touch = PointerKind::Touch;
+    step(&mut ui, &mut shell, 0., None, false, false, touch);
+    let r = ui.semantics().iter().find(|n| n.enabled && n.label.as_ref() == "Settings").unwrap().bounds;
+    assert!(r.width < 100.);
+    let point = Some([r.x + r.width / 2., r.y + r.height / 2.]);
+    step(&mut ui, &mut shell, 0.1, point, true, false, touch);
+    step(&mut ui, &mut shell, 0.16, point, false, true, touch);
+    step(&mut ui, &mut shell, 1.5, None, false, false, touch);
+    assert_eq!(shell.mode, ShellMode::Fullscreen(AppId::Settings));
+}
+
+#[test]
 fn windows_eight_grid_fits_landscape_and_preserves_phone_pins() {
     let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
     let pins = shell.home_icons.clone();
-    shell.sys.shell_style = settings::ShellStyle::Windows8;
+    shell.sys.shell_style = settings::ShellStyle::Grouped;
     for (width, height) in [(360., 800.), (846., 411.), (1280., 720.)] {
         let layout = shell.start_layout(Rect { x: 0., y: 0., width, height }, 31., 47.);
         assert!(!layout.apps.is_empty());
@@ -3681,7 +3724,7 @@ fn windows_eight_grid_fits_landscape_and_preserves_phone_pins() {
 #[test]
 fn start_editor_holds_drag_resize_unpin_and_pin_from_apps() {
     use bhoo::systems::metro::Span;
-    for style in [settings::ShellStyle::WindowsPhone, settings::ShellStyle::Windows8] {
+    for style in [settings::ShellStyle::WindowsPhone, settings::ShellStyle::Windows8, settings::ShellStyle::Grouped] {
         let mut ui = Ui::default();
         let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
         shell.sys.shell_style = style;
@@ -3710,7 +3753,7 @@ fn start_editor_holds_drag_resize_unpin_and_pin_from_apps() {
         step(&mut ui, &mut shell, 0.8, Some(dst), false, true, touch);
         step(&mut ui, &mut shell, 0.9, None, false, false, touch);
         assert_eq!(shell.mode, ShellMode::Home);
-        if style.profile().grouped_start {
+        if style.profile().start_grid != settings::StartGrid::Free {
             assert_eq!(shell.start_pins()[1].0, first);
         } else {
             assert_eq!(shell.start_editor.positions(&shell.start_pins())[0][0], 2);
@@ -3742,7 +3785,11 @@ fn start_editor_holds_drag_resize_unpin_and_pin_from_apps() {
         assert_eq!(shell.start_pins().last().unwrap().0, app);
         assert!(!shell.drawer_open && !shell.start_editor.active);
         assert_eq!(shell.home_icons, home);
-        assert!(shell.start_editor.layout(!style.profile().grouped_start).is_none());
+        for other in settings::ShellStyle::ALL {
+            if other.profile().start_grid != style.profile().start_grid {
+                assert!(shell.start_editor.layout(other.profile().start_grid).is_none());
+            }
+        }
     }
 }
 
@@ -3808,7 +3855,7 @@ fn start_insert_dwell_edge_pan_and_cancel_preserve_layout() {
 
 #[test]
 fn spectre_double_tap_lowers_current_app_and_restores_from_gap() {
-    for style in [settings::ShellStyle::WindowsPhone, settings::ShellStyle::Windows8] {
+    for style in [settings::ShellStyle::WindowsPhone, settings::ShellStyle::Windows8, settings::ShellStyle::Grouped] {
         let mut ui = Ui::default();
         let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
         shell.sys.shell_style = style;

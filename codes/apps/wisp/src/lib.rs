@@ -4168,7 +4168,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             || self.home_popup != HomePopup::None
             || self.widgets_open
             || self.drawer_open
-            || (self.style().grouped_start && self.tile_groups.can_go_back())
+            || (self.style().grouped_start() && self.tile_groups.can_go_back())
             || self.launcher_sub != LauncherSub::None
             || self.mode != ShellMode::Home
             || self.freeform.is_some()
@@ -4617,7 +4617,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
     fn go_home_with_rect(&mut self, from_override: Option<(Rect, f32)>, now: f64) {
         self.reach.restore(now);
         self.start_editor.finish();
-        if self.mode == ShellMode::Home && self.style().grouped_start && !self.drawer_open {
+        if self.mode == ShellMode::Home && self.style().grouped_start() && !self.drawer_open {
             self.tile_groups.home(now);
         }
         self.open_home_folder = None;
@@ -5161,7 +5161,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             }
             return;
         }
-        if self.mode == ShellMode::Home && self.style().grouped_start
+        if self.mode == ShellMode::Home && self.style().grouped_start()
             && self.launcher_sub == LauncherSub::None && self.tile_groups.back(now) {
             return;
         }
@@ -5992,7 +5992,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 if self.gesture == ActiveGesture::None {
                     match self.press_ctx {
                         PressContext::HomeBlank if self.style().tiles
-                            && !(self.style().grouped_start && self.tile_groups.directory)
+                            && !(self.style().grouped_start() && self.tile_groups.directory)
                             && !self.start_editor.control(self.press_origin) => {
                             if !self.long_press_fired && dist < TOUCH_SLOP {
                                 if (now - self.press_time) * 1000. >= bhoo::systems::metro::menu::HOLD_MS {
@@ -6294,11 +6294,11 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                         PressContext::HomeBlank
                         | PressContext::HomeIcon { .. }
                         | PressContext::DockIcon { .. } => {
-                            if self.style().grouped_start && self.tile_groups.directory {
+                            if self.style().grouped_start() && self.tile_groups.directory {
                                 // The directory owns its scroll viewport.
-                            } else if self.style().grouped_start && dx.abs() > dy.abs() * 1.05 {
+                            } else if self.style().grouped_start() && dx.abs() > dy.abs() * 1.05 {
                                 self.gesture = ActiveGesture::GroupPan { anchor_x };
-                            } else if self.style().tiles && !self.style().grouped_start && dy.abs() > dx.abs() * 1.05
+                            } else if self.style().tiles && !self.style().grouped_start() && dy.abs() > dx.abs() * 1.05
                                 && (dy < 0.0 || self.start_scroll > 0.0)
                             {
                                 self.gesture = ActiveGesture::ListScroll {
@@ -10554,7 +10554,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             }
             if self.start_editor.active && (self.mode != ShellMode::Home || self.sys.lock_layout
                 || self.drawer_open != self.start_editor.from_list
-                || (self.style().grouped_start && self.tile_groups.directory)) {
+                || (self.style().grouped_start() && self.tile_groups.directory)) {
                 self.start_editor.finish();
             }
             let blocked = self.start_editor.from_list || self.start_editor.drag.is_some()

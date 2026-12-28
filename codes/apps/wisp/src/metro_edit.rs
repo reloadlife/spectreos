@@ -5,6 +5,7 @@ use bhoo::systems::metro::{
     edit::{self, Cell},
     menu,
 };
+use settings::StartGrid;
 
 type Pins = Vec<(HomeApp, Span)>;
 type Tile = (HomeApp, Rect, Span);
@@ -35,7 +36,17 @@ struct Transition {
     before: Vec<Tile>,
 }
 
+// Retarget from the last painted frame, including a half-finished selection.
+#[derive(Clone)]
+struct Focus {
+    app: HomeApp,
+    expansion: f32,
+    brightness: f32,
+}
+
 pub(super) struct Painted {
+    pub index: usize,
+    pub face_scale: f32,
     pub tile: Tile,
     pub alpha: f32,
     pub shade: f32,
@@ -44,7 +55,7 @@ pub(super) struct Painted {
 
 #[derive(Default)]
 pub(super) struct Editor {
-    layouts: [Option<Pins>; 2],
+    layouts: [Option<Pins>; 3],
     cells: Vec<Cell>,
     pub active: bool,
     pub selected: Option<HomeApp>,
@@ -55,6 +66,8 @@ pub(super) struct Editor {
     visible: Vec<Tile>,
     motion: edit::EditMotion,
     selected_at: f64,
+    focus: Vec<Focus>,
+    focus_from: Vec<Focus>,
     transition: Option<Transition>,
     edge: edit::EdgePan,
     dwell: Option<([f32; 2], f64)>,
@@ -64,12 +77,12 @@ pub(super) struct Editor {
 }
 
 impl Editor {
-    pub fn layout(&self, grouped: bool) -> Option<&Pins> {
-        self.layouts[grouped as usize].as_ref()
+    pub fn layout(&self, board: StartGrid) -> Option<&Pins> {
+        self.layouts[board as usize].as_ref()
     }
 
     pub fn positions(&self, pins: &Pins) -> Vec<Cell> {
-        if let Some(all) = self.layout(false) {
+        if let Some(all) = self.layout(StartGrid::Free) {
             if all.len() == pins.len() {
                 return self.cells.clone();
             }
@@ -110,6 +123,17 @@ impl Editor {
     }
 
     pub fn select(&mut self, app: HomeApp, rect: Rect, list: bool, now: f64) {
+        // The first held tile stays at full size while the rest contract.
+        // Libbhoo's selection curve is for changing tiles on a contracted grid.
+        self.focus_from = if self.active && !self.from_list && !list {
+            self.focus.clone()
+        } else {
+            vec![Focus {
+                app: app.clone(),
+                expansion: 1.,
+                brightness: 1.,
+            }]
+        };
         self.active = true;
         self.selected = Some(app);
         self.selected_at = now;
@@ -168,21 +192,43 @@ impl Editor {
             f.continuous(view);
         }
         let mut out = Vec::with_capacity(tiles.len() + 1);
+        if editing || k == 0. {
+            self.focus.clear();
+        }
         for (i, (app, base, span)) in tiles.into_iter().enumerate() {
             let selected = editing && self.selected.as_ref() == Some(&app);
-            let mut r = edit::tile_bounds(base, origin, k, false);
-            let mut alpha = 1.;
-            if selected {
-                let full = edit::tile_bounds(base, origin, k, true);
-                r = lerp_rect(r, full, selection.expansion, selection.expansion);
-                if let Some([x, y]) = self.drag {
-                    r.x = x - r.width * 0.5;
-                    r.y = y - r.height * 0.5;
-                    alpha = edit::CARRY_ALPHA;
+            let source = if editing {
+                &self.focus_from
+            } else {
+                &self.focus
+            };
+            let old = source.iter().find(|f| f.app == app);
+            let (mut expansion, mut brightness) =
+                old.map_or((0., 0.), |f| (f.expansion, f.brightness));
+            if editing {
+                let target = if selected { 1. } else { 0. };
+                expansion += (target - expansion) * selection.expansion;
+                brightness += (target - brightness) * selection.brightness;
+                if expansion > 0. || brightness > 0. {
+                    self.focus.push(Focus {
+                        app: app.clone(),
+                        expansion,
+                        brightness,
+                    });
                 }
-            } else if drift > 0. {
+            }
+            // On exit keep the selected face bright and full size as the pitch returns.
+            let mut r = edit::tile_bounds(base, origin, k, false);
+            let full = edit::tile_bounds(base, origin, k, true);
+            r = lerp_rect(r, full, expansion, expansion);
+            let mut alpha = 1.;
+            if selected && let Some([x, y]) = self.drag {
+                r.x = x - r.width * 0.5;
+                r.y = y - r.height * 0.5;
+                alpha = edit::CARRY_ALPHA;
+            } else if drift > 0. && expansion < 1. {
                 let [dx, dy] = edit::tile_drift(i, self.motion.seconds(ms));
-                let factor = drift * view.width / 450.;
+                let factor = drift * (1. - expansion) * view.width / 450.;
                 r.x += dx * factor;
                 r.y += dy * factor;
             }
@@ -201,14 +247,10 @@ impl Editor {
                 };
                 r = lerp_rect(*old, r, progress, progress);
             }
-            let shade = self.motion.dim(ms)
-                * 0.45
-                * if selected {
-                    1. - selection.brightness
-                } else {
-                    1.
-                };
+            let shade = self.motion.dim(ms) * 0.45 * (1. - brightness);
             out.push(Painted {
+                index: i,
+                face_scale: r.width / base.width.max(1.),
                 tile: (app, r, span),
                 alpha,
                 shade,
@@ -235,6 +277,8 @@ impl Editor {
                 let h = r.height * pose.scale;
                 let old = metro::rect(r.x + (r.width - w) / 2., r.y + (r.height - h) / 2., w, h);
                 out.push(Painted {
+                    index: out.len(),
+                    face_scale: pose.scale,
                     tile: (app.clone(), old, *span),
                     alpha: pose.alpha,
                     shade: 0.,
@@ -245,11 +289,11 @@ impl Editor {
         out
     }
     #[cfg(not(target_arch = "wasm32"))]
-    fn path(grouped: bool) -> std::io::Result<std::path::PathBuf> {
-        let name = if grouped {
-            "start-groups"
-        } else {
-            "start-tiles"
+    fn path(board: StartGrid) -> std::io::Result<std::path::PathBuf> {
+        let name = match board {
+            StartGrid::Free => "start-tiles",
+            StartGrid::Groups => "start-groups",
+            StartGrid::Wp8 => "start-wp8",
         };
         Ok(settings::xdg_config_home()
             .ok_or(std::io::ErrorKind::NotFound)?
@@ -259,24 +303,24 @@ impl Editor {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load(&mut self) {
-        for grouped in [false, true] {
-            let loaded = Self::path(grouped)
+        for board in [StartGrid::Free, StartGrid::Groups, StartGrid::Wp8] {
+            let loaded = Self::path(board)
                 .ok()
                 .and_then(|path| std::fs::read_to_string(path).ok())
-                .and_then(|text| Self::parse(&text, grouped));
+                .and_then(|text| Self::parse(&text, board));
             if let Some((pins, cells)) = loaded {
-                self.layouts[grouped as usize] = Some(pins);
-                if !grouped {
+                self.layouts[board as usize] = Some(pins);
+                if board == StartGrid::Free {
                     self.cells = cells;
                 }
             }
         }
     }
 
-    fn parse(text: &str, grouped: bool) -> Option<(Pins, Vec<Cell>)> {
+    fn parse(text: &str, board: StartGrid) -> Option<(Pins, Vec<Cell>)> {
         let mut lines = text.lines();
         let version = lines.next()?;
-        if version != "1" && (grouped || version != "2") {
+        if version != "1" && (board != StartGrid::Free || version != "2") {
             return None;
         }
         let mut pins = Vec::new();
@@ -295,7 +339,7 @@ impl Editor {
                 return None;
             }
             let span = match size {
-                "small" if !grouped => Span::Small,
+                "small" if board != StartGrid::Groups => Span::Small,
                 "square" => Span::Square,
                 "wide" => Span::Wide,
                 _ => return None,
@@ -307,6 +351,9 @@ impl Editor {
                 pins.push((app, span));
                 cells.push(cell);
             }
+        }
+        if board != StartGrid::Free {
+            return Some((pins, vec![]));
         }
         if version == "1" {
             cells = Grid::pack_cells(spans(&pins));
@@ -340,11 +387,14 @@ impl Editor {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn save(grouped: bool, pins: &Pins, cells: &[Cell]) -> std::io::Result<()> {
-        let path = Self::path(grouped)?;
+    fn save(board: StartGrid, pins: &Pins, cells: &[Cell]) -> std::io::Result<()> {
+        let path = Self::path(board)?;
         std::fs::create_dir_all(path.parent().unwrap())?;
         let temp = path.with_extension("new");
-        std::fs::write(&temp, Self::encode(pins, (!grouped).then_some(cells)))?;
+        std::fs::write(
+            &temp,
+            Self::encode(pins, (board == StartGrid::Free).then_some(cells)),
+        )?;
         std::fs::rename(temp, path)
     }
 }
@@ -354,26 +404,26 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         if self.sys.lock_layout {
             return false;
         }
-        let grouped = self.style().grouped_start;
-        if !grouped && !Grid::valid(&spans(&pins), &cells) {
+        let board = self.style().start_grid;
+        if board == StartGrid::Free && !Grid::valid(&spans(&pins), &cells) {
             self.show_toast("No space for that tile", now);
             return false;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.native_compositor && Editor::save(grouped, &pins, &cells).is_err() {
+        if self.native_compositor && Editor::save(board, &pins, &cells).is_err() {
             self.show_toast("Could not save Start layout", now);
             return false;
         }
-        if !grouped {
+        if board == StartGrid::Free {
             self.start_editor.cells = cells;
         }
-        self.start_editor.layouts[grouped as usize] = Some(pins);
+        self.start_editor.layouts[board as usize] = Some(pins);
         true
     }
 
     fn reveal_selected_tile(&mut self, view: Rect, now: f64) {
         let layout = self.start_layout(view, 0., 0.);
-        if self.style().grouped_start {
+        if self.style().grouped_start() {
             self.tile_groups.reveal(&layout, now);
         } else if let Some((_, rect, _)) = layout
             .apps
@@ -388,7 +438,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
 
     fn edit_pins(&self) -> Pins {
         self.start_editor
-            .layout(self.style().grouped_start)
+            .layout(self.style().start_grid)
             .cloned()
             .unwrap_or_else(|| self.start_pins())
     }
@@ -409,7 +459,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
 
     pub(super) fn carry_tile(&mut self, view: Rect, pt: [f32; 2], now: f64) {
         self.start_editor.drag = Some(pt);
-        if self.style().grouped_start {
+        if self.style().grouped_start() {
             return;
         }
         let Some((_, mut rect, _)) = self
@@ -428,6 +478,9 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         let old = self.start_scroll;
         self.start_scroll =
             (old + pan).clamp(0., self.last_scroll_max[ScrollTarget::Start as usize]);
+        if self.style().start_grid == StartGrid::Wp8 {
+            return;
+        }
         let editor = &mut self.start_editor;
         let (origin, start) = *editor.dwell.get_or_insert((pt, ms));
         if (pt[0] - origin[0]).hypot(pt[1] - origin[1]) > edit::STRIP_SLOP
@@ -456,6 +509,11 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         };
         let strip = self.start_editor.strip.take();
         self.start_editor.end_drag();
+        // Even a cancelled drag or a release over a gutter needs to settle
+        // from the last carried position. Only a valid drop changes the pins.
+        if let Some(app) = self.start_editor.selected.clone() {
+            self.start_editor.transition(Change::Drop, app, now);
+        }
         if !commit {
             return;
         }
@@ -466,10 +524,12 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         else {
             return;
         };
-        let app = pins[i].0.clone();
-        let cells = if self.style().grouped_start {
-            let layout = self.start_layout(view, 0., 0.);
-            let Some((target, _, _)) = layout.apps.iter().find(|(_, r, _)| r.contains(point))
+        let cells = if self.style().start_grid != StartGrid::Free {
+            let Some((target, _, _)) = self
+                .start_editor
+                .visible
+                .iter()
+                .find(|(a, r, _)| a != &pins[i].0 && r.contains(point))
             else {
                 return;
             };
@@ -488,7 +548,6 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             Grid::relocate(&spans(&pins), &cells, i, dest)
         };
         if self.save_tiles(pins, cells, now) {
-            self.start_editor.transition(Change::Drop, app, now);
             self.reveal_selected_tile(view, now);
         }
     }
@@ -504,7 +563,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         }
         let mut pins = self.edit_pins();
         let index = pins.iter().position(|(a, _)| a == &app);
-        let grouped = self.style().grouped_start;
+        let board = self.style().start_grid;
         let list = self.start_editor.from_list;
         let age = self.start_editor.age(self.start_editor.selected_at, now);
         let mut action = None;
@@ -548,7 +607,17 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             if r.intersect(view).height == 0. || r.intersect(view).width == 0. {
                 return;
             }
-            let pose = edit::selection(age).handle;
+            let dropping = self
+                .start_editor
+                .transition
+                .as_ref()
+                .is_some_and(|t| matches!(t.kind, Change::Drop) && t.app == app);
+            let pose = edit::selection(if dropping {
+                edit::SELECTION_MS as f32
+            } else {
+                age
+            })
+            .handle;
             for (cmd, label, y) in [
                 (Action::Unpin, "Unpin", r.y),
                 (Action::Resize, "Resize", r.y + r.height),
@@ -606,14 +675,14 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             }
         }
         let Some(action) = action else { return };
-        let mut cells = if grouped {
+        let mut cells = if board != StartGrid::Free {
             vec![]
         } else {
             self.start_editor.positions(&pins)
         };
         match action {
             Action::Pin => {
-                if !grouped {
+                if board == StartGrid::Free {
                     let mut trial = spans(&pins);
                     trial.push(Span::Square);
                     cells.push([0, 0]);
@@ -631,7 +700,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             Action::Unpin => {
                 let i = index.unwrap();
                 let (_, span) = pins.remove(i);
-                if !grouped {
+                if board == StartGrid::Free {
                     let [_, row] = cells.remove(i);
                     let sizes = spans(&pins);
                     Grid::close_strip(&sizes, &mut cells, row, span.cells().1);
@@ -645,10 +714,10 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 pins[i].1 = match pins[i].1 {
                     Span::Small => Span::Square,
                     Span::Square => Span::Wide,
-                    _ if grouped => Span::Square,
+                    _ if board == StartGrid::Groups => Span::Square,
                     _ => Span::Small,
                 };
-                if !grouped {
+                if board == StartGrid::Free {
                     cells = Grid::resized(&spans(&pins), &cells, i);
                 }
             }
@@ -695,6 +764,111 @@ enum Action {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn sample(editor: &mut Editor, time: f64, scale: f32, tiles: &[Tile]) -> Vec<Painted> {
+        let view = metro::rect(0., 0., 450., 800.);
+        let mut ui = Ui::default();
+        let mut output = vec![];
+        ui.frame(
+            Input {
+                time,
+                ..Default::default()
+            },
+            view,
+            0.,
+            |f| {
+                output = editor.paint_tiles(f, view, tiles.to_vec(), time, scale);
+            },
+        );
+        output.sort_by_key(|tile| tile.index);
+        output
+    }
+
+    #[test]
+    fn held_face_and_selection_match_libbhoo_frame_samples() {
+        let mut editor = Editor::default();
+        let tiles = [
+            (
+                HomeApp::Builtin(AppId::Phone),
+                metro::rect(10., 36., 143., 143.),
+                Span::Square,
+            ),
+            (
+                HomeApp::Builtin(AppId::Camera),
+                metro::rect(158., 36., 143., 143.),
+                Span::Square,
+            ),
+        ];
+        editor.select(tiles[0].0.clone(), tiles[0].1, false, 1.);
+        let mut reference = edit::EditMotion::default();
+        reference.set(true, 1000., false);
+        for frame in 0..=15 {
+            let time = 1. + frame as f64 / 15.;
+            let painted = sample(&mut editor, time, 1., &tiles);
+            for (i, face) in painted.iter().enumerate() {
+                let target = edit::tile_bounds(
+                    tiles[i].1,
+                    [225., 400.],
+                    reference.value(time * 1000.),
+                    i == 0,
+                );
+                assert!((face.tile.1.width - target.width).abs() < 0.001);
+                assert!((face.face_scale * 143. - target.width).abs() < 0.001);
+            }
+            assert_eq!(painted[0].shade, 0.);
+            assert!((painted[1].shade - 0.45 * reference.dim(time * 1000.)).abs() < 0.001);
+        }
+        editor.select(tiles[1].0.clone(), tiles[1].1, false, 2.);
+        for frame in 0..=6 {
+            let time = frame as f64 / 15.;
+            let painted = sample(&mut editor, 2. + time, 1., &tiles);
+            let focus = edit::selection((time * 1000.) as f32);
+            assert!((painted[0].face_scale - (1. - 0.17 * focus.expansion)).abs() < 0.001);
+            assert!((painted[1].face_scale - (0.83 + 0.17 * focus.expansion)).abs() < 0.001);
+            assert!((painted[0].shade - 0.45 * focus.brightness).abs() < 0.001);
+        }
+        editor.finish();
+        reference.set(false, 2500., false);
+        for frame in 0..=8 {
+            let time = 2.5 + frame as f64 / 15.;
+            let painted = sample(&mut editor, time, 1., &tiles);
+            assert_eq!(painted[1].face_scale, 1.);
+            assert_eq!(painted[1].shade, 0.);
+            assert!(
+                (painted[0].face_scale - (1. - 0.17 * reference.value(time * 1000.))).abs() < 0.001
+            );
+        }
+    }
+
+    #[test]
+    fn drop_and_unpin_use_independent_libbhoo_clocks() {
+        let mut editor = Editor::default();
+        let app = HomeApp::Builtin(AppId::Phone);
+        let rect = metro::rect(10., 36., 143., 143.);
+        let tiles = [(app.clone(), rect, Span::Square)];
+        editor.select(app.clone(), rect, false, 0.);
+        sample(&mut editor, 0., 1., &tiles);
+        editor.drag = Some([300., 500.]);
+        let carried = sample(&mut editor, 1., 1., &tiles);
+        assert_eq!(carried[0].alpha, edit::CARRY_ALPHA);
+        editor.end_drag();
+        editor.transition(Change::Drop, app.clone(), 1.);
+        let end = edit::tile_bounds(rect, [225., 400.], 1., true);
+        for frame in 0..=13 {
+            let progress = edit::drop_progress(frame as f32 / 13., true);
+            let expected = lerp_rect(carried[0].tile.1, end, progress, progress);
+            let painted = sample(&mut editor, 1. + frame as f64 / 15., 1., &tiles);
+            assert!((painted[0].tile.1.y - expected.y).abs() < 0.001);
+        }
+        editor.transition(Change::Unpin, app, 2.);
+        editor.selected = None;
+        let ghost = sample(&mut editor, 2.2, 1., &[]);
+        assert!(ghost[0].ghost);
+        assert_eq!(ghost[0].face_scale, edit::unpin(200.).scale);
+        assert!(sample(&mut editor, 2.5, 1., &[]).is_empty());
+        assert!(sample(&mut editor, 2.5, 0., &[]).is_empty());
+        assert!(editor.transition.is_none());
+    }
+
     #[test]
     fn tile_layout_round_trip() {
         let pins = vec![
@@ -706,20 +880,33 @@ mod tests {
         ];
         let cells = vec![[2, 1], [0, 4]];
         let encoded = Editor::encode(&pins, Some(&cells));
-        assert_eq!(Editor::parse(&encoded, false), Some((pins.clone(), cells)));
+        assert_eq!(
+            Editor::parse(&encoded, StartGrid::Free),
+            Some((pins.clone(), cells))
+        );
         let old = Editor::encode(&pins, None);
         assert_eq!(
-            Editor::parse(&old, false),
+            Editor::parse(&old, StartGrid::Wp8),
+            Some((pins.clone(), vec![]))
+        );
+        assert!(Editor::parse(&encoded, StartGrid::Wp8).is_none());
+        assert_eq!(
+            Editor::parse(&old, StartGrid::Free),
             Some((pins.clone(), Grid::pack_cells(spans(&pins))))
         );
-        assert_eq!(Editor::parse("1\n", true), Some((vec![], vec![])));
-        assert!(Editor::parse(&old, true).is_none());
-        assert!(Editor::parse("1\nwide\tdesktop\ta\nwide\tdesktop\ta\n", true).is_none());
-        assert!(Editor::parse("2\n4\t0\twide\tdesktop\ta\n", false).is_none());
+        assert_eq!(
+            Editor::parse("1\n", StartGrid::Groups),
+            Some((vec![], vec![]))
+        );
+        assert!(Editor::parse(&old, StartGrid::Groups).is_none());
+        assert!(
+            Editor::parse("1\nwide\tdesktop\ta\nwide\tdesktop\ta\n", StartGrid::Groups).is_none()
+        );
+        assert!(Editor::parse("2\n4\t0\twide\tdesktop\ta\n", StartGrid::Free).is_none());
         assert!(
             Editor::parse(
                 "2\n0\t0\twide\tdesktop\ta\n1\t1\tsmall\tdesktop\tb\n",
-                false
+                StartGrid::Free
             )
             .is_none()
         );

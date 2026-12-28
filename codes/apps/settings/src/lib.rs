@@ -12,7 +12,7 @@ pub mod state;
 mod shell_style;
 mod phone_home;
 mod phone_motion;
-pub use shell_style::{ShellStyle, ShellProfile, StartBackground};
+pub use shell_style::{ShellStyle, ShellProfile, StartBackground, StartGrid};
 use shell_style::{BACKGROUNDS, background_index};
 pub mod widgets;
 mod wifi;
@@ -317,7 +317,7 @@ const SEARCH_INDEX: &[SearchIndexEntry] = &[
     },
     SearchIndexEntry {
         title: "System style",
-        summary: Some("Android, Windows Phone and Windows 8"),
+        summary: Some("Android, Windows Phone, Windows Phone 8 and Grouped Start"),
         breadcrumb: "Display",
         keywords: "home launcher start screen metro tiles windows phone windows 8 grouped android",
         target: || SettingsPage::Display,

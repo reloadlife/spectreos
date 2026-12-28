@@ -529,6 +529,7 @@ mod tests {
         use bhoo::systems::metro::motion::Background;
         for (style, mode, expected) in [
             ("windows-phone", "tiles", Some(Background::Tiles)),
+            ("windows-8-groups", "tiles", Some(Background::Tiles)),
             ("windows-8", "full", Some(Background::FullScreen)),
             ("windows-phone", "accent", Some(Background::Accent)),
             ("android", "full", None),
@@ -537,6 +538,10 @@ mod tests {
                 SystemPreferences::parse(&format!("shell_style={style}\nstart_background={mode}\n"));
             let prefs = StylePrefs::from_system_prefs(&sys);
             assert_eq!(prefs.start_preview.map(|s| s.background), expected);
+            if let Some(preview) = prefs.start_preview {
+                assert_eq!(preview.wp8, style == "windows-8");
+                assert_eq!(preview.grouped, style == "windows-8-groups");
+            }
             prefs.apply_to_system_prefs(&mut sys);
             assert_eq!(sys.extra["shell_style"], style);
             assert_eq!(sys.extra["start_background"], mode);

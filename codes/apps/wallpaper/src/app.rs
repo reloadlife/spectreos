@@ -3975,10 +3975,23 @@ fn paint_start_preview(
         self, Grid, Span,
         motion::{Background, PICTURE_TINT},
     };
-    let gap = b.width * 0.014;
+    let gap = b.width * if start.wp8 { 6. / 360. } else { 0.014 };
     let margin = b.width * 0.034;
     let grid = Grid { width: b.width - 2.0 * margin, gap };
     let top = b.height * if start.grouped { 0.18 } else { 0.10 };
+    let area = metro::rect(b.x + margin, b.y + top, grid.width, b.height - top);
+    let tiles = if start.wp8 {
+        let mut spans = [Span::Square; 12];
+        spans[2..6].fill(Span::Small);
+        metro::wp8::StartGrid { area, gap }.pack(spans)
+    } else {
+        (0..12).map(|i| {
+            let mut tile = grid.at((i % 3) * 2, (i / 3) * 2, Span::Square);
+            tile.x += area.x;
+            tile.y += area.y;
+            tile
+        }).collect()
+    };
     let backdrop = if !dark {
         metro::WHITE
     } else if start.grouped {
@@ -3992,21 +4005,20 @@ fn paint_start_preview(
         Background::Accent => f.paint_rect(b, 0.0, backdrop.opacity(alpha)),
         Background::Tiles => {
             let ink = backdrop.opacity(alpha);
-            let pitch = (grid.width + gap) / 3.0;
             f.paint_rect(Rect { height: top, ..b }, 0.0, ink);
             f.paint_rect(Rect { width: margin, ..b }, 0.0, ink);
             f.paint_rect(Rect { x: b.x + b.width - margin, width: margin, ..b }, 0.0, ink);
-            for col in 1..3 {
-                let x = b.x + margin + col as f32 * pitch - gap;
-                f.paint_rect(Rect { x, width: gap, ..b }, 0.0, ink);
+            // Both samples pack complete rows. Mask each tile's right and bottom gutters.
+            let mut end = area.y;
+            for tile in &tiles {
+                let right = tile.x + tile.width;
+                let bottom = tile.y + tile.height;
+                f.paint_rect(metro::rect(right, tile.y, gap, tile.height), 0.0, ink);
+                f.paint_rect(metro::rect(tile.x, bottom, tile.width + gap, gap), 0.0, ink);
+                end = end.max(bottom + gap);
             }
-            for row in 1..4 {
-                let y = b.y + top + row as f32 * pitch - gap;
-                f.paint_rect(Rect { y, height: gap, ..b }, 0.0, ink);
-            }
-            let end = top + 4.0 * pitch - gap;
-            if end < b.height {
-                f.paint_rect(Rect { y: b.y + end, height: b.height - end, ..b }, 0.0, ink);
+            if end < b.y + b.height {
+                f.paint_rect(Rect { y: end, height: b.y + b.height - end, ..b }, 0.0, ink);
             }
         }
     }
@@ -4031,10 +4043,7 @@ fn paint_start_preview(
         Color(94, 57, 171, 240),
         Color(0, 119, 145, 240),
     ];
-    for (i, icon) in icons.into_iter().enumerate() {
-        let mut tile = grid.at((i % 3) * 2, (i / 3) * 2, Span::Square);
-        tile.x += b.x + margin;
-        tile.y += b.y + top;
+    for (i, (icon, tile)) in icons.into_iter().zip(tiles).enumerate() {
         let fill = match start.background {
             Background::Tiles => Color(0, 0, 0, 68),
             _ if start.grouped => colors[i % colors.len()],

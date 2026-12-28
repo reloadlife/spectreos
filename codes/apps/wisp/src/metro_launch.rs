@@ -52,7 +52,8 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 wp8::turn81(progress * wp8::ENTRY81),
             ))
         } else {
-            transition.sample(app_rect, age, !settings, f.reduced_motion())
+            let classic = !settings || self.style().start_grid == settings::StartGrid::Wp8;
+            transition.sample(app_rect, age, classic, f.reduced_motion())
         };
         f.without_input(true, |f| {
             if !from_shade {

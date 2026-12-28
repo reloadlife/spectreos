@@ -353,6 +353,7 @@ pub enum ActiveTargetSnapshot {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StartPreview {
     pub grouped: bool,
+    pub wp8: bool,
     pub background: bhoo::systems::metro::motion::Background,
 }
 
@@ -423,10 +424,11 @@ impl StylePrefs {
     pub fn from_system_prefs(sys: &spectre_sdk::SystemPreferences) -> Self {
         Self {
             start_preview: match sys.extra.get("shell_style").map(String::as_str) {
-                Some(style @ ("windows-phone" | "windows-8")) => {
+                Some(style @ ("windows-phone" | "windows-8" | "windows-8-groups")) => {
                     use bhoo::systems::metro::motion::Background;
                     Some(StartPreview {
-                        grouped: style == "windows-8",
+                        grouped: style == "windows-8-groups",
+                        wp8: style == "windows-8",
                         background: match sys.extra.get("start_background").map(String::as_str) {
                             Some("tiles") => Background::Tiles,
                             Some("accent") => Background::Accent,
