@@ -21,7 +21,7 @@ wallpaper = ["dep:spectre-wallpaper"]
 phone = ["dep:spectre-phone"]
 
 [dependencies]
-bhoo = { package = "libbhoo", version = "0.6.0", default-features = false }
+bhoo = { package = "libbhoo", version = "0.6.1", default-features = false }
 spectre-files = { path = "../../codes/apps/files", default-features = false, optional = true }
 spectre-settings = { path = "../../codes/apps/settings", default-features = false, optional = true }
 spectre-calendar = { path = "../../codes/apps/calendar", default-features = false, optional = true }
