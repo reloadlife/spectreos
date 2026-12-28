@@ -1463,10 +1463,17 @@ impl SettingsApp {
         }
         let scroll_y = scroll_override.unwrap_or(self.scroll);
         let collapse = (scroll_y / title_travel).clamp(0.0, 1.0);
-        let search_y = bounds.y + lerp(title_travel + 10.0, 10.0, collapse);
+        // Register search first so the pinned bar owns presses over the scrolling rows.
+        let search_r = Rect {
+            x: bounds.x + 16.0,
+            y: bounds.y + lerp(title_travel + 10.0, 10.0, collapse),
+            width: bounds.width - 32.0,
+            height: 52.0,
+        };
+        let r_search = f.target(id_base + 1, search_r, "Search settings", true, Role::Button);
         // Let rows pass behind the rounded search field. Clipping at its
         // bottom edge visibly cuts icons and text along a straight line.
-        let pinned_clip_top = search_y;
+        let pinned_clip_top = search_r.y;
         let list_clip = Rect {
             x: bounds.x,
             y: pinned_clip_top,
@@ -1567,13 +1574,6 @@ impl SettingsApp {
             0.0,
             p.settings_bg,
         );
-        let search_r = Rect {
-            x: bounds.x + 16.0,
-            y: search_y,
-            width: bounds.width - 32.0,
-            height: 52.0,
-        };
-        let r_search = f.target(id_base + 1, search_r, "Search settings", true, Role::Button);
         let title_alpha = 1.0 - smoothstep(0.15, 0.78, collapse);
         if title_alpha > 0.01 {
             f.within(bounds, |f| {
