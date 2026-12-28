@@ -100,7 +100,7 @@ mod tests {
             foreground: false,
         };
         let mut sys = SystemState::default();
-        sys.shell_style = ShellStyle::WindowsPhone;
+        sys.shell_style = ShellStyle::Windows8;
         sys.anim_scale_idx = 2;
         let bounds = bhoo::systems::metro::rect(0., 0., 411., 772.);
         let mut ui = Ui::default();

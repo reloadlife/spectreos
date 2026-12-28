@@ -3387,7 +3387,7 @@ fn metro_list_launch_settings_navigation_and_return() {
     assert_eq!(shell.mode, ShellMode::Fullscreen(AppId::Settings));
     step(&mut ui, &mut shell, 0.45, None, false, false, touch);
     assert!(matches!(shell.app_transition, AppTransition::Opening { duration, .. }
-        if duration == metro_launch::SETTINGS_SECONDS));
+        if duration == metro_launch::OPEN_SECONDS));
     step(&mut ui, &mut shell, 1.2, None, false, false, touch);
     tap(&mut ui, &mut shell, "Network & internet", 1.25);
     step(&mut ui, &mut shell, 1.35, None, false, false, touch);
@@ -3562,7 +3562,7 @@ fn metro_settings_turns_nested_pages_both_ways_and_honors_motion_scale() {
     use settings::SettingsPage as Page;
     let mut ui = Ui::default();
     let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
-    shell.sys.shell_style = settings::ShellStyle::WindowsPhone;
+    shell.sys.shell_style = settings::ShellStyle::Windows8;
     shell.set_capture_preset("settings");
     let bounds = Rect { x: 0., y: 0., width: 411., height: 846. };
     let mut projections = |shell: &mut LauncherDemo, time| {
@@ -3603,7 +3603,7 @@ fn metro_settings_turns_nested_pages_both_ways_and_honors_motion_scale() {
 fn metro_display_timeout_dialog_turns_on_open_and_back() {
     let mut ui = Ui::default();
     let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
-    shell.sys.shell_style = settings::ShellStyle::WindowsPhone;
+    shell.sys.shell_style = settings::ShellStyle::Windows8;
     shell.set_capture_preset("settings_display");
     let touch = PointerKind::Touch;
     step(&mut ui, &mut shell, 0., None, false, false, touch);

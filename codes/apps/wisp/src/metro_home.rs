@@ -250,7 +250,8 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             phone.width,
             (phone.height - status - nav).max(1.),
         );
-        let staggered = self.style().start_grid != settings::StartGrid::Wp8
+        let staggered = self.style().settings == settings::SettingsStyle::Wp8
+            && self.style().start_grid != settings::StartGrid::Wp8
             && matches!(
                 self.app_transition,
                 AppTransition::Opening {

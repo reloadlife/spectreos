@@ -107,6 +107,19 @@ pub fn paint_pref_switch(
         if response.clicked {
             *on = !*on;
         }
+        if p.phone_form {
+            use bhoo::systems::metro::{self, controls::Plane};
+            let mut ui = metro::Phone::new(metro::BLUE);
+            let plane = if p.dark { Plane::Dark } else { Plane::Light };
+            let spec = bhoo::timing::TweenSpec::new(f64::from(metro::motion::SETTLE) / 1000., metro::motion::MOVE);
+            let value = f32::from(*on);
+            let position = if f.reduced_motion() { value } else {
+                f.animate_tween(id, 222, value, value, spec, spec)
+            };
+            ui.controls(plane).switch_at(bounds, title, *on, position, ());
+            f.replay_paint(&ui.commands);
+            return;
+        }
         if p.metro {
             let text = Rect { width: full.width - 78., ..full };
             // Reserve the entire switch gutter. Use the WP8 state label when

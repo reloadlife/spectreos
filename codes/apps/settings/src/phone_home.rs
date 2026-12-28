@@ -9,7 +9,7 @@ use bhoo::systems::metro::{
 };
 use bhoo::{Color, Frame, Rect, Role, SystemIcon};
 
-type Category<'a> = (Option<SettingsPage>, SystemIcon, Color, &'a str, String);
+pub(super) type Category<'a> = (Option<SettingsPage>, SystemIcon, Color, &'a str, String);
 
 #[derive(Default)]
 pub(super) struct Home {
@@ -177,11 +177,18 @@ impl SettingsApp {
                             };
                             (Some(page), app.name.as_str(), app.package.as_str())
                         };
-                        if index == selected && !drag && !moving {
+                        let mut ui = Phone::new(p.primary);
+                        wp8::entrance_band(&mut ui, bounds, row, elapsed, i - first + 1, |ui| {
+                            let name =
+                                if index == 0 || i == 0 { title.to_lowercase() } else { title.into() };
+                            wp8::settings_row(ui, row, &name, detail, plane, ());
+                        });
+                        f.replay_paint(&ui.commands);
+                        if index == selected && !drag && !moving && let Some(hit) = ui.targets.first() {
                             let key = if index == 0 { 20 } else { 10000 };
                             let tap = f.target(
                                 id + key + i as u64,
-                                row.intersect(layout.body),
+                                hit.bounds.intersect(layout.body),
                                 title,
                                 true,
                                 Role::ListItem,
@@ -192,13 +199,6 @@ impl SettingsApp {
                                 next = target;
                             }
                         }
-                        let mut ui = Phone::new(p.primary);
-                        wp8::entrance_band(&mut ui, bounds, row, elapsed, i - first + 1, |ui| {
-                            let name =
-                                if index == 0 || i == 0 { title.to_lowercase() } else { title.into() };
-                            wp8::settings_row(ui, row, &name, detail, plane, ());
-                        });
-                        f.replay_paint(&ui.commands);
                     }
                 });
             }
@@ -254,6 +254,18 @@ pub(super) fn heading(f: &mut Frame<'_>, bar: Rect, title: &str, p: &Palette, co
 
 pub(super) fn preference(f: &mut Frame<'_>, row: Rect, title: &str, detail: &str, p: &Palette) {
     let plane = if p.dark { Plane::Dark } else { Plane::Light };
+    if p.phone_form {
+        let mut ui = Phone::new(bhoo::systems::metro::BLUE);
+        let mut controls = ui.controls(plane);
+        let inset = bhoo::systems::metro::layout::Insets::xy(16., 0.).apply(row);
+        if detail.is_empty() || row.height < 54. {
+            controls.heading(inset, title);
+        } else {
+            controls.row(inset, title, detail, Symbol::None, ());
+        }
+        f.within(row, |f| f.replay_paint(&ui.commands));
+        return;
+    }
     let name = title.to_lowercase();
     let w = (row.width - 34.).max(1.);
     let size = fitted_size(f, &name, w, 26.);
@@ -300,7 +312,7 @@ mod tests {
             foreground: false,
         };
         let mut sys = SystemState::default();
-        sys.shell_style = ShellStyle::WindowsPhone;
+        sys.shell_style = ShellStyle::Windows8;
         sys.anim_scale_idx = 2;
         let mut ui = Ui::default();
         let bounds = rect(0., 0., 360., 650.);

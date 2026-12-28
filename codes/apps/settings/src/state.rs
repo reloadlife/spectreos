@@ -366,6 +366,7 @@ impl DeviceRuntimeInfo {
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
     pub metro: bool,
+    pub phone_form: bool,
     pub primary: Color,
     pub primary_dark: Color,
     pub on_primary: Color,
@@ -738,6 +739,7 @@ impl SystemState {
                 };
             Palette {
                 metro: false,
+                phone_form: false,
                 primary,
                 primary_dark,
                 on_primary,
@@ -786,6 +788,7 @@ impl SystemState {
                 };
             Palette {
                 metro: false,
+                phone_form: false,
                 primary,
                 primary_dark,
                 on_primary: Color(0xFF, 0xFF, 0xFF, 255),
@@ -823,7 +826,9 @@ impl SystemState {
     pub fn settings_palette(&self) -> Palette {
         use bhoo::systems::metro::{BLACK, WHITE, BLUE, MUTED};
         let mut p = self.palette();
-        if self.shell_style.profile().phone_settings {
+        let style = self.shell_style.profile().settings;
+        if style != crate::SettingsStyle::Android {
+            p.phone_form = style == crate::SettingsStyle::Phone;
             p.metro = true;
             p.settings_bg = if p.dark { BLACK } else { WHITE };
             p.on_surface = if p.dark { WHITE } else { BLACK };

@@ -11,8 +11,9 @@ pub mod keypad;
 pub mod state;
 mod shell_style;
 mod phone_home;
+mod phone_form;
 mod phone_motion;
-pub use shell_style::{ShellStyle, ShellProfile, StartBackground, StartGrid};
+pub use shell_style::{ShellStyle, ShellProfile, StartBackground, StartGrid, SettingsStyle};
 use shell_style::{BACKGROUNDS, background_index};
 pub mod widgets;
 mod wifi;
@@ -521,6 +522,7 @@ pub struct SettingsListPerf {
 
 pub struct SettingsApp {
     phone_home: phone_home::Home,
+    phone_form: phone_form::State,
     phone_entrance: Option<f32>,
     phone_dialog_scale: Option<f64>,
     time_zones: time_zone::TimeZones,
@@ -575,6 +577,7 @@ impl Default for SettingsApp {
     fn default() -> Self {
         Self {
             phone_home: Default::default(),
+            phone_form: Default::default(),
             phone_entrance: None,
             phone_dialog_scale: None,
             time_zones: Default::default(),
@@ -919,7 +922,9 @@ impl SettingsApp {
 
         let mut active_trans: Option<(SettingsTransition, f32)> = None;
         if let Some(ref tr) = self.transition {
-            let base_dur = if p.metro {
+            let base_dur = if p.phone_form {
+                f64::from(bhoo::systems::metro::motion::ENTER) / 1000.
+            } else if p.metro {
                 f64::from(bhoo::systems::metro::motion::SETTINGS_PAGE_MS) / 1000.0
             } else if tr.is_search {
                 if tr.is_push { 0.28 } else { 0.22 }
@@ -960,7 +965,21 @@ impl SettingsApp {
         f.within(bounds, |f| {
             if let Some((tr, raw)) = active_trans {
                 let e = emphasized_decelerate(raw);
-                if p.metro {
+                if p.phone_form {
+                    // Same two surfaces and easing as libbhoo NavigationFrame::show.
+                    let t = bhoo::systems::metro::motion::MOVE.sample(raw);
+                    let dx = if tr.is_push { bounds.width } else { -bounds.width };
+                    f.without_input(true, |f| {
+                        f.push_transform([0.; 2], [-dx * t, 0.], [1.; 2], 0.);
+                        let _ = self.render_page(f, &tr.from_page, tr.from_scroll, bounds,
+                            id_base + 5000, sys, &p, None, ctx, now);
+                        f.pop_transform();
+                        f.push_transform([0.; 2], [dx * (1. - t), 0.], [1.; 2], 0.);
+                        action = self.render_page(f, &cur_page, self.current_scroll_value(&cur_page),
+                            bounds, id_base, sys, &p, None, ctx, now);
+                        f.pop_transform();
+                    });
+                } else if p.metro {
                     use bhoo::systems::metro::{motion, wp8};
                     // LaunchPlane already composites each surface. A second page-wide
                     // opacity layer can hide the child projections on GLES.
@@ -1429,6 +1448,9 @@ impl SettingsApp {
             (Some(SettingsPage::About), SystemIcon::PhoneInfo, Color(0x43, 0x5E, 0x91, 255), "About phone", format!("{} · {}", self.device_name.as_deref().unwrap_or(&ctx.device.device_name), ctx.device.os_version)),
         ];
 
+        if p.phone_form {
+            return self.form_home(f, bounds, id_base, p.dark, scroll_override, &categories);
+        }
         if p.metro {
             return self.phone_home(f, bounds, id_base, sys, p, ctx, now, scroll_override, &categories);
         }
@@ -1903,7 +1925,13 @@ impl SettingsApp {
             SettingsPage::About => "About phone",
         };
 
-        let expanded_h = if p.metro { 96.0 } else { 136.0 };
+        if p.phone_form && *page == SettingsPage::Display {
+            return self.form_display(f, bounds, id_base, sys, scroll_override);
+        }
+        let theme = self.phone_form.theme(p.dark);
+        let form = p.phone_form.then(|| phone_form::layout(bounds, theme, true));
+        let expanded_h = if let Some(layout) = form { layout.header.height }
+            else if p.metro { 96.0 } else { 136.0 };
         let collapsed_h = 56.0_f32;
         let collapse_range = expanded_h - collapsed_h;
         let content_h = match page {
@@ -1940,21 +1968,21 @@ impl SettingsApp {
             SettingsPage::System | SettingsPage::DevOptions => 640.0,
             _ => 580.0,
         };
-        let max_sub = (expanded_h + content_h - bounds.height).max(0.0);
+        let max_sub = (expanded_h + content_h + form.map_or(0., |l| l.commands.height) - bounds.height).max(0.0);
         if scroll_override.is_none() {
             self.last_max_scroll = max_sub;
             self.sub_scroll = self.sub_scroll.clamp(0.0, max_sub);
-            f.scroll_viewport(id_base + 101, bounds, &mut self.sub_scroll, max_sub);
+            f.scroll_viewport(id_base + 101, form.map_or(bounds, |l| l.content), &mut self.sub_scroll, max_sub);
         }
         let scroll_y = scroll_override.unwrap_or(self.sub_scroll);
-        let collapse = (scroll_y / collapse_range).clamp(0.0, 1.0);
+        let collapse = if p.metro { 0. } else { (scroll_y / collapse_range).clamp(0.0, 1.0) };
         let bar_h = lerp(expanded_h, collapsed_h, collapse);
-        let body = Rect {
+        let body = form.map_or(Rect {
             x: bounds.x,
             y: bounds.y + bar_h,
             width: bounds.width,
             height: (bounds.height - bar_h).max(80.0),
-        };
+        }, |l| l.content);
 
         let mut push_page: Option<SettingsPage> = None;
         let mut leave_wifi_details = false;
@@ -4430,7 +4458,9 @@ impl SettingsApp {
             width: bounds.width,
             height: bar_h,
         };
-        let rb = phone_motion::turn(f, appbar, self.phone_entrance, |f| {
+        let back_clicked = if let Some(layout) = form {
+            phone_form::chrome(f, id_base, &layout, theme, title)
+        } else { phone_motion::turn(f, appbar, self.phone_entrance, |f| {
             let elev_t = smoothstep(0.55, 1.0, collapse);
             f.paint_rect(appbar, 0., if p.metro { p.settings_bg } else { p.settings_bg.mix(p.surface_container, elev_t) });
             let back_r = if p.metro {
@@ -4491,8 +4521,8 @@ impl SettingsApp {
                 f.pop_transform();
             }
             rb
-        });
-        if rb.clicked {
+        }).clicked };
+        if back_clicked {
             self.go_back(now);
             return SettingsAction::None;
         }

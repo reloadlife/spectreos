@@ -384,6 +384,7 @@ impl BuiltInApps {
         let sub = Color(0xA4, 0xA6, 0xB2, 255);
         let dark_p = Palette {
             metro: false,
+            phone_form: false,
             primary: pink,
             primary_dark: pink,
             on_primary: Color(0x22, 0x16, 0x28, 255),

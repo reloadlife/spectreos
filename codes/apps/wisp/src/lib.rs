@@ -4278,7 +4278,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             let start_rect = origin.unwrap_or_else(|| self.default_launch_origin());
             let base_dur = if from_shade {
                 0.30
-            } else if self.style().phone_motion && app == AppId::Settings {
+            } else if self.style().settings == settings::SettingsStyle::Wp8 && app == AppId::Settings {
                 metro_launch::SETTINGS_SECONDS
             } else if self.style().phone_motion {
                 metro_launch::OPEN_SECONDS
@@ -9037,7 +9037,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
     fn app_backdrop_color(&self, app: AppId) -> Color {
         let p = self.sys.palette();
         match app {
-            AppId::Settings if self.style().phone_settings => self.sys.settings_palette().settings_bg,
+            AppId::Settings if self.style().settings != settings::SettingsStyle::Android => self.sys.settings_palette().settings_bg,
             AppId::Contacts => Color(0x2E, 0x4A, 0x7D, 255),
             AppId::Clock => Color(0x19, 0x19, 0x1D, 255),
             AppId::Camera => Color(0x0E, 0x0F, 0x12, 255),

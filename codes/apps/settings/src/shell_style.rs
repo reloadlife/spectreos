@@ -16,6 +16,13 @@ pub enum StartGrid {
     Groups,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsStyle {
+    Android,
+    Phone,
+    Wp8,
+}
+
 #[derive(Clone, Copy)]
 pub struct ShellProfile {
     pub key: &'static str,
@@ -26,7 +33,7 @@ pub struct ShellProfile {
     pub action_center: bool,
     pub phone_bars: bool,
     pub phone_motion: bool,
-    pub phone_settings: bool,
+    pub settings: SettingsStyle,
 }
 
 impl ShellProfile {
@@ -54,18 +61,20 @@ impl ShellStyle {
                 action_center: false,
                 phone_bars: false,
                 phone_motion: false,
-                phone_settings: false,
+                settings: SettingsStyle::Android,
             },
             Self::Windows8 => ShellProfile {
                 key: "windows-8",
                 label: "Windows Phone 8",
                 start_grid: StartGrid::Wp8,
+                settings: SettingsStyle::Wp8,
                 ..Self::WindowsPhone.profile()
             },
             Self::Grouped => ShellProfile {
                 key: "windows-8-groups",
                 label: "Grouped Start",
                 start_grid: StartGrid::Groups,
+                settings: SettingsStyle::Wp8,
                 ..Self::WindowsPhone.profile()
             },
             Self::WindowsPhone => ShellProfile {
@@ -77,7 +86,7 @@ impl ShellStyle {
                 action_center: true,
                 phone_bars: true,
                 phone_motion: true,
-                phone_settings: true,
+                settings: SettingsStyle::Phone,
             },
         }
     }

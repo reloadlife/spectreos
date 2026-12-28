@@ -39,7 +39,8 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         now: f64,
         text: &mut String,
     ) {
-        let settings = matches!(target, LaunchTarget::Builtin(AppId::Settings));
+        let settings = self.style().settings == settings::SettingsStyle::Wp8
+            && matches!(target, LaunchTarget::Builtin(AppId::Settings));
         let transition = if settings {
             Transition::Staggered
         } else {
