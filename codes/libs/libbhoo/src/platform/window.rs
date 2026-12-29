@@ -134,6 +134,7 @@ pub fn run_with_background(
             ..Ui::default()
         },
         commands: Vec::new(),
+        ime_field: None,
         graphics: None,
         input: PendingInput::default(),
         error: None,
@@ -366,6 +367,14 @@ impl PendingInput {
     }
 }
 
+fn keep_ime(input: Input, bounds: Option<Rect>) -> bool {
+    let Some(bounds) = bounds else { return false };
+    if input.blurred || input.key.is_some_and(|k| k.pressed && k.key == UiKey::Escape) {
+        return false;
+    }
+    !input.released || input.cancelled || input.pointer.is_none_or(|pt| bounds.contains(pt))
+}
+
 struct App<F> {
     options: WindowOptions,
     overrides: EnvOverrides,
@@ -375,6 +384,7 @@ struct App<F> {
     build: F,
     ui: Ui,
     commands: Vec<DrawCommand>,
+    ime_field: Option<u64>,
     graphics: Option<Graphics>,
     input: PendingInput,
     error: Option<String>,
@@ -443,6 +453,9 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> App<F> {
             width: logical.width,
             height: logical.height,
         });
+        let previous_focus = self.ui.focused();
+        let mut requested = None;
+        let mut active_bounds = None;
         self.ui.frame_into(
             input,
             Rect {
@@ -453,8 +466,33 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> App<F> {
             },
             12.0,
             &mut self.commands,
-            |frame| action = (self.build)(frame),
+            |frame| {
+                action = (self.build)(frame);
+                requested = frame.take_text_input_request().or_else(|| {
+                    let id = frame.focused_id()?;
+                    if input.pressed || Some(id) == previous_focus {
+                        return None;
+                    }
+                    frame.text_input_bounds(id).map(|bounds| (id, bounds))
+                });
+                active_bounds = self.ime_field.and_then(|id| frame.text_input_bounds(id));
+            },
         );
+        if let Some((id, _)) = requested.filter(|_| !input.blurred) {
+            // Winit coalesces identical requests. Re-tapping a field after
+            // system Back needs a new Wayland enable even if focus stayed put.
+            if self.ime_field.is_some() {
+                graphics.window.set_ime_allowed(false);
+            }
+            graphics.window.set_ime_allowed(true);
+            self.ime_field = Some(id);
+        } else if self.ime_field.is_some()
+            && ((!input.pressed && self.ui.focused() != self.ime_field)
+                || !keep_ime(input, active_bounds))
+        {
+            graphics.window.set_ime_allowed(false);
+            self.ime_field = None;
+        }
         let ui_build_end_ns = if profiling {
             self.started.elapsed().as_nanos() as u64
         } else {
@@ -567,7 +605,6 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                 self.ui.text_metrics.system_font = crate::SystemFont::load_session();
                 if self.options.password_ime {
                     graphics.window.set_ime_purpose(ImePurpose::Password);
-                    graphics.window.set_ime_allowed(true);
                 }
                 graphics.window.request_redraw();
                 self.graphics = Some(graphics);
@@ -577,6 +614,7 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
     }
 
     fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.ime_field = None;
         self.graphics.take();
         self.input.cancel();
     }
@@ -775,7 +813,7 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                     }
                 }
             }
-            WindowEvent::Ime(Ime::Commit(text)) if self.options.password_ime => {
+            WindowEvent::Ime(Ime::Commit(text)) if self.ime_field.is_some() => {
                 for ch in text.chars().filter(|ch| !ch.is_control()) {
                     self.input.push_event_at(
                         Input {
@@ -884,6 +922,9 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                 graphics.window.request_redraw();
             }
             WindowEvent::Focused(false) => {
+                if self.ime_field.take().is_some() {
+                    graphics.window.set_ime_allowed(false);
+                }
                 self.input.cancel();
                 if let Some(input) = self.input.events.back_mut() {
                     input.blurred = true;
@@ -945,6 +986,20 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ime_keeps_inside_taps_and_dismisses_on_outside_release_or_blur() {
+        let field = Some(Rect { x: 10., y: 10., width: 100., height: 40. });
+        let mut input = Input { released: true, pointer: Some([20., 20.]), ..Input::default() };
+        assert!(keep_ime(input, field));
+        assert!(!keep_ime(input, None));
+        input.pointer = Some([20., 80.]);
+        assert!(!keep_ime(input, field));
+        input.cancelled = true;
+        assert!(keep_ime(input, field));
+        input.blurred = true;
+        assert!(!keep_ime(input, field));
+    }
+
     #[test]
     fn input_keeps_fast_click_edges_in_order() {
         let mut input = PendingInput {

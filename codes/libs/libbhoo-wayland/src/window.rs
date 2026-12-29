@@ -276,7 +276,12 @@ pub fn run_window(
                 action = build(frame);
                 text_req = frame.take_text_input_request();
                 if let Some(id) = state.active_text_field {
-                    active_still_present = frame.text_input_bounds(id).is_some();
+                    active_still_present = frame.text_input_bounds(id).is_some_and(|bounds| {
+                        !input.blurred
+                            && !(input.released && !input.cancelled
+                                && input.pointer.is_some_and(|pt| !bounds.contains(pt)))
+                            && !input.key.is_some_and(|key| key.pressed && key.key == bhoo::Key::Escape)
+                    });
                 }
             });
             if let Some((id, rect)) = text_req {
@@ -729,7 +734,7 @@ impl Dispatch<WlKeyboard, ()> for WindowState {
 impl Dispatch<ZwpTextInputV3, ()> for WindowState {
     fn event(
         state: &mut Self,
-        ti: &ZwpTextInputV3,
+        _: &ZwpTextInputV3,
         event: zwp_text_input_v3::Event,
         _: &(),
         _: &Connection,
@@ -743,8 +748,7 @@ impl Dispatch<ZwpTextInputV3, ()> for WindowState {
             zwp_text_input_v3::Event::Leave { .. } => {
                 state.text_input_entered = false;
                 state.active_text_field = None;
-                ti.disable();
-                ti.commit();
+                state.pending_commit_text = None;
             }
             zwp_text_input_v3::Event::CommitString { text } => {
                 state.pending_commit_text = text;

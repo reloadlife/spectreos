@@ -149,8 +149,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
     fn preview_wallpaper(&mut self, source: Source, from: LauncherSub, lock: bool, now: f64) {
         self.wallpaper_pending = Some(Pending::new(source, from, lock));
         self.wallpaper_load = None;
-        self.ime_target = None;
-        self.ime_anim.set(0.0, now, 0.20, 0.18);
+        self.dismiss_ime(now);
         self.set_launcher_sub(LauncherSub::WallpaperPreview, true, now);
     }
 

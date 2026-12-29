@@ -272,7 +272,7 @@ impl MappedSurface {
 }
 
 struct PendingImState {
-    active: bool,
+    activation: Option<bool>,
     surrounding_text: String,
     surrounding_cursor: usize,
     surrounding_anchor: usize,
@@ -282,7 +282,7 @@ struct PendingImState {
 impl Default for PendingImState {
     fn default() -> Self {
         Self {
-            active: false,
+            activation: None,
             surrounding_text: String::new(),
             surrounding_cursor: 0,
             surrounding_anchor: 0,
@@ -398,6 +398,16 @@ impl WaylandAppState {
 
     fn now_ms(&self) -> u32 {
         self.started.elapsed().as_millis() as u32
+    }
+
+    fn commit_activation(&mut self) {
+        // A fresh enable can follow Back without a preceding disable.
+        // A context-only commit must preserve an explicit dismissal.
+        if let Some(active) = self.pending_im.activation.take() {
+            self.im_active = active;
+            self.im_wants_visible = active;
+            self.needs_sync_visibility = true;
+        }
     }
 
     fn wants_visible(&self) -> bool {
@@ -551,6 +561,11 @@ impl WaylandAppState {
                     self.send_vk_key(evdev, modifiers, false);
                 }
                 KeyboardOutput::HideRequested => {
+                    if !self.im_active && self.dbus_wants_visible
+                        && let Some(srv) = dbus.as_mut()
+                    {
+                        srv.emit_special_key("escape");
+                    }
                     self.im_wants_visible = false;
                     self.dbus_wants_visible = false;
                     self.needs_sync_visibility = true;
@@ -983,10 +998,10 @@ impl Dispatch<ZwpInputMethodV2, ()> for WaylandAppState {
     ) {
         match event {
             zwp_input_method_v2::Event::Activate => {
-                state.pending_im.active = true;
+                state.pending_im.activation = Some(true);
             }
             zwp_input_method_v2::Event::Deactivate => {
-                state.pending_im.active = false;
+                state.pending_im.activation = Some(false);
             }
             zwp_input_method_v2::Event::SurroundingText {
                 text,
@@ -1002,8 +1017,7 @@ impl Dispatch<ZwpInputMethodV2, ()> for WaylandAppState {
             }
             zwp_input_method_v2::Event::Done => {
                 state.im_serial = state.im_serial.wrapping_add(1);
-                let was_active = state.im_active;
-                state.im_active = state.pending_im.active;
+                state.commit_activation();
                 state.surrounding_text = state.pending_im.surrounding_text.clone();
                 state.surrounding_cursor = state.pending_im.surrounding_cursor;
                 state.surrounding_anchor = state.pending_im.surrounding_anchor;
@@ -1018,22 +1032,16 @@ impl Dispatch<ZwpInputMethodV2, ()> for WaylandAppState {
                     {
                         state.pending_outputs.push(ev);
                     }
-                    if !was_active {
-                        state.im_wants_visible = true;
-                        state.needs_sync_visibility = true;
-                    }
                     state.needs_render = true;
-                } else {
-                    state.im_wants_visible = false;
-                    if was_active {
-                        state.needs_sync_visibility = true;
-                    }
                 }
             }
             zwp_input_method_v2::Event::Unavailable => {
                 eprintln!("spectre-keyboard: zwp_input_method_v2 seat already owned by another OSK");
                 state.input_method = None;
+                state.pending_im = PendingImState::default();
                 state.im_active = false;
+                state.im_wants_visible = false;
+                state.needs_sync_visibility = true;
             }
             _ => {}
         }
@@ -1425,4 +1433,21 @@ pub fn run_daemon(options: DaemonOptions) -> Result<(), String> {
     let _ = CStr::from_bytes_with_nul(b"\0");
     let _ = c_uint::default();
     Ok(())
+}
+
+#[test]
+fn explicit_reactivation_reopens_after_back_but_context_updates_do_not() {
+    let mut state = WaylandAppState::new(LayoutId::Us, false);
+    state.pending_im.activation = Some(true);
+    state.commit_activation();
+    assert!(state.wants_visible());
+    state.im_wants_visible = false;
+    state.commit_activation();
+    assert!(state.im_active && !state.wants_visible());
+    state.pending_im.activation = Some(true);
+    state.commit_activation();
+    assert!(state.wants_visible());
+    state.pending_im.activation = Some(false);
+    state.commit_activation();
+    assert!(!state.im_active && !state.wants_visible());
 }

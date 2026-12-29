@@ -1776,7 +1776,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         self.set_edit_text(id, &updated);
     }
 
-    pub fn apply_osk_key(&mut self, key: &str) {
+    pub fn apply_osk_key(&mut self, key: &str, now: f64) {
         let Some(id) = self.ime_target else {
             return;
         };
@@ -1799,13 +1799,20 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                 self.ime_cursor = (self.ime_cursor + 1).min(len);
             }
             "enter" | "escape" => {
-                self.ime_target = None;
-                self.ime_pending_open = false;
-                if self.native_compositor {
-                    self.host_commands.push(HostCommand::SetOskVisible(false));
-                }
+                self.dismiss_ime(now);
             }
             _ => {}
+        }
+    }
+
+    fn dismiss_ime(&mut self, now: f64) {
+        self.ime_pending_open = false;
+        if self.ime_target.take().is_none() {
+            return;
+        }
+        self.ime_anim.set(0.0, now, 0.20, 0.18);
+        if self.native_compositor {
+            self.host_commands.push(HostCommand::SetOskVisible(false));
         }
     }
 
@@ -1813,11 +1820,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         if self.ime_target.is_some_and(|id| {
             matches!(id, ID_FILES_SEARCH | ID_FILES_EDIT) || spectre_calendar::field_is_calendar(id)
         }) {
-            self.ime_target = None;
-            self.ime_anim.set(0.0, now, 0.20, 0.18);
-            if self.native_compositor {
-                self.host_commands.push(HostCommand::SetOskVisible(false));
-            }
+            self.dismiss_ime(now);
         }
     }
 
@@ -4158,7 +4161,8 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
     }
 
     fn can_go_back(&self) -> bool {
-        self.power_open
+        self.ime_target.is_some()
+            || self.power_open
             || self.active_apps_open
             || self.qs_edit_open
             || self.shade_stage > 0
@@ -4221,7 +4225,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             self.shade_stage = 0;
             self.shade_anim.set(0.0, now, 0.24, 0.18);
         }
-        self.dismiss_drawer_for_launch(from_icon && !from_shade);
+        self.dismiss_drawer_for_launch(from_icon && !from_shade, now);
         self.widgets_open = false;
         self.widgets_anim.set(0.0, now, 0.24, 0.18);
         self.home_popup = HomePopup::None;
@@ -4343,7 +4347,8 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         }
     }
 
-    fn dismiss_drawer_for_launch(&mut self, from_icon: bool) {
+    fn dismiss_drawer_for_launch(&mut self, from_icon: bool, now: f64) {
+        self.dismiss_ime(now);
         let keep_visible = from_icon && self.drawer_open && self.sys.anim_scale() > 0.01;
         self.drawer_open = false;
         if keep_visible {
@@ -4435,7 +4440,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         let shiraz_pkg = entry.shiraz_package.clone();
         self.shade_stage = 0;
         self.shade_anim.set(0.0, now, 0.24, 0.18);
-        self.dismiss_drawer_for_launch(origin.is_some() && !from_overview);
+        self.dismiss_drawer_for_launch(origin.is_some() && !from_overview, now);
         self.widgets_open = false;
         self.widgets_anim.set(0.0, now, 0.24, 0.18);
         self.home_popup = HomePopup::None;
@@ -4662,8 +4667,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             self.drawer_anim.set(0.0, now, 0.28, 0.20);
         }
         self.drawer_open = false;
-        self.ime_target = None;
-        self.ime_anim.set(0.0, now, 0.20, 0.18);
+        self.dismiss_ime(now);
         self.widgets_open = false;
         self.widgets_anim.set(0.0, now, 0.28, 0.20);
         if self.home_popup != HomePopup::None {
@@ -4961,6 +4965,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
     }
 
     fn open_overview_from(&mut self, entry: Option<OverviewEntry>, now: f64) {
+        self.dismiss_ime(now);
         self.settings_app.clear_wifi_share(&mut self.sys);
         let from_home = self.mode == ShellMode::Home;
         self.overview_focus_task = self.fullscreen_task();
@@ -5032,6 +5037,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
 
     fn settle_shade_with_velocity(&mut self, stage: u8, velocity_px_s: f32, now: f64) {
         if self.shade_stage == 0 && stage > 0 {
+            self.dismiss_ime(now);
             self.reset_notification_scroll();
         }
         let from = self.shade_anim.value;
@@ -5104,8 +5110,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             return;
         }
         if self.ime_target.is_some() {
-            self.ime_target = None;
-            self.ime_anim.set(0.0, now, 0.20, 0.18);
+            self.dismiss_ime(now);
             return;
         }
         if self.qs_edit_open {
@@ -5889,12 +5894,11 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
         {
             self.scroll_fling = None;
             self.wallpaper_wheel.cancel();
-            if self.ime_target.is_some() {
+            if !self.native_compositor && self.ime_target.is_some() {
                 let kb_top = phone.y + phone.height - nav_h - 236.0;
                 let in_top_search = pt[1] <= phone.y + status_h + 76.0;
                 if pt[1] < kb_top && !in_top_search && !self.last_ime_field_rect.contains(pt) {
-                    self.ime_target = None;
-                    self.ime_anim.set(0.0, now, 0.20, 0.18);
+                    self.dismiss_ime(now);
                 }
             }
             self.overview_glide = None;
@@ -6027,8 +6031,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                                     self.start_editor.select(app.clone(), *rect, true, now);
                                 }
                                 self.long_press_fired = true;
-                                self.ime_target = None;
-                                self.ime_anim.set(0., now, 0.2, 0.18);
+                                self.dismiss_ime(now);
                                 self.trigger_haptic(services::HapticEffect::Tick);
                                 suppress_child_input = true;
                             } else { f.continuous(phone); }
@@ -6081,12 +6084,11 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                             } else if self.long_press_fired
                                 && dist >= TOUCH_SLOP
                                 && !input.released
-                                && let Some((_, center)) = self.pressed_drawer_icon.as_ref()
+                                && let Some(center) = self.pressed_drawer_icon.as_ref().map(|(_, center)| *center)
                             {
                                 self.drawer_open = false;
                                 self.drawer_anim.set(0.0, now, 0.28, 0.24);
-                                self.ime_target = None;
-                                self.ime_anim.set(0.0, now, 0.20, 0.18);
+                                self.dismiss_ime(now);
                                 self.scroll_fling = None;
                                 self.gesture = ActiveGesture::HomeIconDrag {
                                     ws_idx: None,
@@ -8104,7 +8106,8 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             height: status_h,
         };
 
-        let ime_hovered = (self.ime_target.is_some() || self.ime_anim.value > 0.1)
+        let ime_hovered = !self.native_compositor
+            && (self.ime_target.is_some() || self.ime_anim.value > 0.1)
             && pointer.is_some_and(|p| p[1] >= phone.y + phone.height - nav_h - 236.0);
         let vol_hovered = (self.vol_open || self.vol_anim.value > 0.05)
             && pointer.is_some_and(|[px, py]| {
@@ -8644,22 +8647,31 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                     });
                 }
 
-                if let Some((id, field)) = f.take_text_input_request() {
+                // Closing sheets keep painting their fields during the exit animation.
+                let owner_closed = |id| {
+                    (id == ID_DRAWER_SEARCH && !self.drawer_open)
+                        || (id == ID_WIDGETS_SEARCH && !self.widgets_open)
+                };
+                if let Some((id, field)) = f.take_text_input_request().filter(|(id, _)| !owner_closed(*id)) {
                     self.last_ime_field_rect = field;
                     if self.native_compositor || self.ime_target != Some(id) {
                         self.open_ime_for(id);
                         f.continuous(phone);
                     }
                 } else if let Some(id) = self.ime_target {
-                    if let Some(field) = f.text_input_bounds(id) {
+                    // Resolve outside taps after gestures and field transfers. A Back
+                    // swipe must not blur on press and then navigate on release.
+                    if !owner_closed(id)
+                        && let Some(field) = f.text_input_bounds(id)
+                        && !(self.native_compositor
+                            && input.released
+                            && !input.cancelled
+                            && !suppress_child_input
+                            && pointer.is_some_and(|pt| !field.contains(pt) && pt[1] < nav_rect.y))
+                    {
                         self.last_ime_field_rect = field;
                     } else {
-                        self.ime_target = None;
-                        self.ime_pending_open = false;
-                        self.ime_anim.set(0.0, now, 0.20, 0.18);
-                        if self.native_compositor {
-                            self.host_commands.push(HostCommand::SetOskVisible(false));
-                        }
+                        self.dismiss_ime(now);
                     }
                 }
 
@@ -17776,8 +17788,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
             f.state_layer(rh, 14.0, p.on_surface);
             f.styled_text(hide_r, "⌄", p.on_surface_variant, text_style(16.0, 600, 1));
             if rh.clicked {
-                self.ime_target = None;
-                self.ime_anim.set(0.0, now, 0.20, 0.18);
+                self.dismiss_ime(now);
                 return;
             }
 
@@ -18053,8 +18064,7 @@ impl<E: EmbeddedApps> LauncherDemo<E> {
                         f.continuous(phone);
                     }
                 } else if do_enter {
-                    self.ime_target = None;
-                    self.ime_anim.set(0.0, now, 0.20, 0.18);
+                    self.dismiss_ime(now);
                 }
             }
         });

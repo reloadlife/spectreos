@@ -1191,9 +1191,7 @@ impl XdgShellHandler for WispCompositorState {
                     self.focus_active_client();
                 } else {
                     self.active_wayland_idx = None;
-                    if let Some(kb) = self.seat.get_keyboard() {
-                        kb.set_focus(self, None, SERIAL_COUNTER.next_serial());
-                    }
+                    self.set_client_focus(None);
                     self.shell.go_home_now(self.started.elapsed().as_secs_f64());
                 }
             } else if let Some(active) = self.active_wayland_idx
@@ -1673,13 +1671,17 @@ impl WispCompositorState {
         (logical_w, app_h)
     }
 
+    fn keyboard_mapped(&self) -> bool {
+        layer_map_for_output(&self.output)
+            .layers_on(WlrLayer::Overlay)
+            .any(|l| l.namespace() == KEYBOARD && Self::surface_has_buffer(l.wl_surface()))
+    }
+
     fn update_osk_inset_and_reconfigure(&mut self) {
         let logical_h = (self.phys_size[1] as f32 / self.scale).round() as i32;
-        let (new_inset, keyboard_mapped) = {
+        let keyboard_mapped = self.keyboard_mapped();
+        let new_inset = {
             let map = layer_map_for_output(&self.output);
-            let keyboard = map
-                .layers_on(WlrLayer::Overlay)
-                .any(|l| l.namespace() == KEYBOARD && Self::surface_has_buffer(l.wl_surface()));
             let has_visible_layer = map
                 .layers_on(WlrLayer::Overlay)
                 .chain(map.layers_on(WlrLayer::Top))
@@ -1687,9 +1689,9 @@ impl WispCompositorState {
             if has_visible_layer {
                 let zone = map.non_exclusive_zone();
                 let zone_bottom = zone.loc.y + zone.size.h;
-                ((logical_h - zone_bottom).max(0), keyboard)
+                (logical_h - zone_bottom).max(0)
             } else {
-                (0, false)
+                0
             }
         };
         // Keep the full app behind the incoming layer. Resize once when it
@@ -1922,11 +1924,26 @@ impl WispCompositorState {
             return;
         }
         self.restore_focus_on_unlock = false;
-        if let Some(surf) = self.active_wayland_surface()
-            && let Some(kb) = self.seat.get_keyboard()
-        {
-            kb.set_focus(self, Some(surf), SERIAL_COUNTER.next_serial());
+        if let Some(surf) = self.active_wayland_surface() {
+            self.set_client_focus(Some(surf));
         }
+    }
+
+    fn set_client_focus(&mut self, next: Option<WlSurface>) {
+        let Some(kb) = self.seat.get_keyboard() else { return };
+        let previous = kb.current_focus();
+        if previous != next {
+            self.last_back_sent = None;
+            // Wayland deactivation alone cannot withdraw a client's D-Bus
+            // visibility request, particularly when that client has exited.
+            if previous.is_some() && let Some(daemon) = self.notif_daemon.as_mut() {
+                daemon.dismiss_osk();
+            }
+            if next.is_some() {
+                self.shell.dismiss_ime(self.started.elapsed().as_secs_f64());
+            }
+        }
+        kb.set_focus(self, next, SERIAL_COUNTER.next_serial());
     }
 
     fn restore_unlocked_focus(&mut self) {
@@ -2004,9 +2021,8 @@ impl WispCompositorState {
         self.input.pointer = None;
         self.dismiss_active_popup();
         self.restore_focus_on_unlock = self.active_wayland_idx.is_some();
-        if let Some(kb) = self.seat.get_keyboard() {
-            kb.set_focus(self, None, SERIAL_COUNTER.next_serial());
-        }
+        self.set_client_focus(None);
+        self.shell.dismiss_ime(self.started.elapsed().as_secs_f64());
         self.shell.lockscreen.lock();
         self.screen_on = false;
         self.sync_live_wallpaper();
@@ -2486,9 +2502,7 @@ impl WispCompositorState {
                     self.touch_target_wayland = false;
                     self.active_wayland_touch_slots.clear();
                     self.active_touch_surface = None;
-                    if let Some(kb) = self.seat.get_keyboard() {
-                        kb.set_focus(self, None, SERIAL_COUNTER.next_serial());
-                    }
+                    self.set_client_focus(None);
                 }
                 HostCommand::CloseApp(app) => {
                     let matched_did = self
@@ -2538,9 +2552,7 @@ impl WispCompositorState {
                     }
                     self.dismiss_active_popup();
                     self.active_wayland_idx = None;
-                    if let Some(kb) = self.seat.get_keyboard() {
-                        kb.set_focus(self, None, SERIAL_COUNTER.next_serial());
-                    }
+                    self.set_client_focus(None);
                 }
                 HostCommand::SendBack => {
                     // 1. Dismiss any open GTK/Wayland menu popup first.
@@ -2548,7 +2560,8 @@ impl WispCompositorState {
                         continue;
                     }
                     // 2. Dismiss visible OSK keyboard on Back before navigating away.
-                    if self.osk_bottom_inset > 0 || self.pending_keyboard_inset {
+                    if self.keyboard_mapped() {
+                        self.last_back_sent = None;
                         if let Some(ref mut daemon) = self.notif_daemon {
                             daemon.dismiss_osk();
                         }
@@ -2566,9 +2579,7 @@ impl WispCompositorState {
                         self.touch_target_wayland = false;
                         self.active_wayland_touch_slots.clear();
                         self.active_touch_surface = None;
-                        if let Some(kb) = self.seat.get_keyboard() {
-                            kb.set_focus(self, None, SERIAL_COUNTER.next_serial());
-                        }
+                        self.set_client_focus(None);
                         self.shell.go_home_now(self.started.elapsed().as_secs_f64());
                         self.needs_render = true;
                         continue;
@@ -2647,7 +2658,7 @@ impl WispCompositorState {
                     self.needs_render = true;
                 }
                 NotificationEvent::OskSpecialKey(key) => {
-                    self.shell.apply_osk_key(&key);
+                    self.shell.apply_osk_key(&key, now);
                     self.needs_render = true;
                 }
             }

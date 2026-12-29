@@ -3938,3 +3938,59 @@ fn spectre_cancelled_second_tap_does_not_arm_the_next_tap() {
     assert_eq!(shell.mode, ShellMode::Home);
     assert_eq!(shell.reach.offset, 0.);
 }
+
+#[test]
+fn native_ime_dismisses_once_and_back_preserves_search() {
+    let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+    shell.native_compositor = true;
+    shell.drawer_open = true;
+    shell.open_ime_for(ID_DRAWER_SEARCH);
+    shell.apply_osk_text("map");
+    shell.go_back(1.);
+    assert!(shell.drawer_open);
+    assert_eq!(shell.drawer_search, "map");
+    assert!(shell.ime_target.is_none());
+    shell.dismiss_ime(1.1);
+    shell.open_ime_for(ID_DRAWER_SEARCH);
+    shell.go_home(2.);
+    let visibility: Vec<_> = shell.take_host_commands().into_iter().filter_map(|cmd| {
+        if let HostCommand::SetOskVisible(show) = cmd { Some(show) } else { None }
+    }).collect();
+    assert_eq!(visibility, [true, false, true, false]);
+}
+
+#[test]
+fn native_ime_closes_on_context_changes() {
+    for action in 0..5 {
+        let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+        shell.native_compositor = true;
+        shell.open_ime_for(ID_DRAWER_SEARCH);
+        match action {
+            0 => shell.open_overview(1.),
+            1 => shell.settle_shade(1, 1.),
+            2 => shell.dismiss_drawer_for_launch(true, 1.),
+            3 => shell.apply_osk_key("enter", 1.),
+            _ => shell.apply_osk_key("escape", 1.),
+        }
+        assert!(shell.ime_target.is_none());
+        assert!(!shell.ime_pending_open);
+        assert!(shell.take_host_commands().iter().any(|cmd| matches!(cmd, HostCommand::SetOskVisible(false))));
+    }
+}
+
+#[test]
+fn native_ime_closes_during_drawer_exit_even_while_field_is_painted() {
+    let mut shell = Box::new(LauncherDemo::<NoopEmbeddedApps>::default());
+    let mut ui = Ui::default();
+    shell.native_compositor = true;
+    shell.drawer_open = true;
+    shell.drawer_anim.snap(1.);
+    shell.open_ime_for(ID_DRAWER_SEARCH);
+    step(&mut ui, &mut shell, 0., None, false, false, PointerKind::Touch);
+    assert_eq!(shell.ime_target, Some(ID_DRAWER_SEARCH));
+    shell.drawer_open = false;
+    shell.drawer_anim.set(0., 1., 0.28, 0.22);
+    step(&mut ui, &mut shell, 1.01, None, false, false, PointerKind::Touch);
+    assert!(shell.ime_target.is_none());
+    assert!(shell.take_host_commands().contains(&HostCommand::SetOskVisible(false)));
+}
