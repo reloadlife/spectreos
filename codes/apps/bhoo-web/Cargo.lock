@@ -346,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "libbhoo"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "fancy-regex",
  "regex",
@@ -823,7 +823,7 @@ dependencies = [
 
 [[package]]
 name = "wisp"
-version = "0.14.3"
+version = "0.14.4"
 dependencies = [
  "chrono",
  "chrono-tz",

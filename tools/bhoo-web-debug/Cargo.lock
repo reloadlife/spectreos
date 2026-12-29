@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "libbhoo"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "fancy-regex",
  "regex",
@@ -633,7 +633,7 @@ dependencies = [
 
 [[package]]
 name = "spectre-keyboard"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "libbhoo 0.6.1",
  "serde",
@@ -896,7 +896,7 @@ dependencies = [
 
 [[package]]
 name = "wisp"
-version = "0.14.3"
+version = "0.14.4"
 dependencies = [
  "chrono",
  "chrono-tz",
