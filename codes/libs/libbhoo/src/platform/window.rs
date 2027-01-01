@@ -601,16 +601,16 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> App<F> {
 
     /// Show the file dialogs the frame asked for, and make the title bar fit its colors.
     fn follow_frame(&mut self) {
-        let Some(graphics) = &self.graphics else {
-            return;
-        };
-        for request in self.ui.take_file_dialogs() {
-            #[cfg(feature = "desktop")]
-            super::file_dialog::show(request, &graphics.window);
-            // Without a dialog, letting go of it tells the app that nothing was chosen.
-            #[cfg(not(feature = "desktop"))]
-            drop(request);
+        // Without a dialog, letting go of a request tells the app that nothing was chosen.
+        let requests = self.ui.take_file_dialogs();
+        #[cfg(feature = "desktop")]
+        if let Some(graphics) = &self.graphics {
+            for request in requests {
+                super::file_dialog::show(request, &graphics.window);
+            }
         }
+        #[cfg(not(feature = "desktop"))]
+        drop(requests);
         self.fit_title_bar();
     }
 
