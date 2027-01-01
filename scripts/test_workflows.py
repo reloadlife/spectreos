@@ -751,6 +751,7 @@ class PullRequestWorkflowTests(WorkflowFixture):
         gated = {
             "release-tooling": "check_scripts",
             "libbhoo": "check_libbhoo",
+            "libbhoo-desktop": "check_libbhoo",
             "apps": "has_check_apps",
             "spectref1": "check_spectref1",
             "landing": "check_landing",
@@ -782,6 +783,9 @@ class PullRequestWorkflowTests(WorkflowFixture):
         ):
             self.assertIn(command, libbhoo)
         self.assertIn("cargo clippy", libbhoo)
+        desktop = scripts("libbhoo-desktop")
+        self.assertIn("cargo test --locked --lib --features desktop", desktop)
+        self.assertIn("python tools/test-bhoo-desktop.py", desktop)
         self.assertIn("make -C codes/os/spectre-nix test", scripts("spectref1"))
         landing = scripts("landing")
         self.assertIn("npm test", landing)
