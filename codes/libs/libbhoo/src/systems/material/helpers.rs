@@ -356,6 +356,12 @@ impl Frame<'_> {
     pub fn window_activated(&self) -> bool {
         self.ui.window_activated
     }
+    /// Whether the window is the one someone works in. Going behind another window leads to a
+    /// frame, so what only matters to someone who looks, such as live figures, can stop there. A
+    /// window that can't be seen gets no frames at all.
+    pub fn window_in_front(&self) -> bool {
+        self.ui.window_in_front
+    }
     /// Put text on the clipboard.
     pub fn copy_text(&mut self, text: impl Into<String>) {
         self.ui.copied = Some(text.into());

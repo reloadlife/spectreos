@@ -320,6 +320,19 @@ class X11User:
     def press(self, *keys):
         self.run("key", "+".join(self.KEYS.get(key, key) for key in keys))
 
+    def leave(self):
+        """The keyboard goes to no window at all."""
+        x11 = ctypes.CDLL("libX11.so.6")
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XSetInputFocus.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+        x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        display = x11.XOpenDisplay(self.env["DISPLAY"].encode())
+        x11.XSetInputFocus(display, 0, 0, 0)
+        x11.XCloseDisplay(display)
+
+    def come_back(self):
+        self.run("windowfocus", "--sync", self.window)
+
     def close(self):
         """What a window manager sends for the cross in the title bar."""
         class Message(ctypes.Structure):
@@ -376,7 +389,17 @@ class WindowsUser:
         self.kernel.GlobalLock.argtypes = self.kernel.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
         self.point = wintypes.POINT
         self.window = wait_for(lambda: self.user.FindWindowW(None, title), "the window")
+        self.come_back()
+
+    def come_back(self):
+        from ctypes import wintypes
         self.user.SetForegroundWindow(wintypes.HWND(self.window))
+
+    def leave(self):
+        """The keyboard goes to the desktop behind the windows."""
+        from ctypes import wintypes
+        self.user.GetShellWindow.restype = wintypes.HWND
+        self.user.SetForegroundWindow(wintypes.HWND(self.user.GetShellWindow()))
 
     def click(self, x, y):
         from ctypes import wintypes
@@ -523,7 +546,12 @@ def check_desktop(program, env, folder, system, backend):
         user = (WindowsUser if WINDOWS else X11User)(env, "Bhoo desktop")
         shows("scheme Dark")
         shows("activated")
+        shows("front true")
         shows("scanned 0 0")
+        user.leave()
+        shows("front false")
+        user.come_back()
+        shows("front true")
         system.set_dark(False)
         shows("scheme Light")
         time.sleep(0.5)

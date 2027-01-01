@@ -881,6 +881,8 @@ pub struct Ui {
     pub close_requested: bool,
     /// Whether the window got the keyboard, at its start or back from another one.
     pub window_activated: bool,
+    /// Whether the window has the keyboard. A host that can't tell leaves it on.
+    pub window_in_front: bool,
     tooltip_visible: bool,
     tooltip_dismissed: Option<u64>,
     tooltip_started: Option<(u64, f64)>,
@@ -935,6 +937,7 @@ impl Default for Ui {
             overlay_active: false,
             close_requested: false,
             window_activated: false,
+            window_in_front: true,
             tooltip_visible: false,
             tooltip_dismissed: None,
             tooltip_started: None,
