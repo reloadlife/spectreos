@@ -535,6 +535,7 @@ pub(super) struct FontSet {
     sans: FamilyFaces,
     serif: FamilyFaces,
     mono: FamilyFaces,
+    display: FamilyFaces,
     fallbacks: Vec<u16>,
     system_emoji_face: Option<u16>,
     emoji_face: Option<u16>,
@@ -677,6 +678,21 @@ impl FontSet {
             ..FamilyFaces::default()
         };
         Ok(set)
+    }
+
+    /// A font in one weight, which is used for all.
+    pub(super) fn set_display(&mut self, bytes: &'static [u8]) -> Result<()> {
+        let face = FontFace::from_font_bytes(FontBytes::Static(bytes), 0)
+            .ok_or("Invalid font in the app")?;
+        self.faces.push(FontSlot::eager(face));
+        let only = Some(self.faces.len() as u16 - 1);
+        self.display = FamilyFaces {
+            regular: only,
+            medium: only,
+            bold: only,
+            ..FamilyFaces::default()
+        };
+        Ok(())
     }
 
     fn around(primary: FontFace, primary_path: &Path) -> Result<Self> {
@@ -996,6 +1012,7 @@ impl FontSet {
             sans,
             serif,
             mono,
+            display: FamilyFaces::default(),
             fallbacks,
             system_emoji_face,
             emoji_face: system_emoji_face,
@@ -1042,6 +1059,7 @@ impl FontSet {
         let faces = match family {
             1 => &self.serif,
             2 => &self.mono,
+            3 => &self.display,
             _ => &self.sans,
         };
         faces
@@ -1314,6 +1332,7 @@ pub(super) fn family_index(family: FontFamily) -> u8 {
         FontFamily::System | FontFamily::Sans => 0,
         FontFamily::Serif => 1,
         FontFamily::Monospace => 2,
+        FontFamily::Display => 3,
     }
 }
 
@@ -1572,6 +1591,11 @@ fn dilate_bold_bitmap(
 }
 
 impl Renderer {
+    /// The font of `FontFamily::Display`. Set it before the first frame.
+    pub fn set_display_font(&mut self, font: &'static [u8]) -> Result<()> {
+        self.fonts.set_display(font)
+    }
+
     pub fn text_metrics(&self) -> crate::TextMetrics {
         let mut metrics = crate::TextMetrics::default();
         let reg_id = self.fonts.sans.regular.unwrap_or(0);
@@ -1619,6 +1643,13 @@ impl Renderer {
             fill_ascii(self.fonts.face(bold), metrics.bold.insert([0.5; 95]));
         }
         metrics.set_family_advance(0, '•' as u32, measure_one(reg, '•'), measure_one(med, '•'));
+        let bold = self.fonts.face(self.fonts.sans.bold.unwrap_or(med_id));
+        metrics.signs = Some([reg, med, bold].map(|face| {
+            crate::text::SIGNS.map(|sign| {
+                let is_there = face.hb_font.charmap().map_unicode(sign).is_some();
+                if is_there { measure_one(face, sign) } else { 0.6 }
+            })
+        }));
         for (family, advances) in [(1, &mut metrics.serif), (2, &mut metrics.monospace)] {
             let (id_reg, _, _) = self.fonts.select(family, weight_bucket(400), false);
             let (id_med, _, _) = self.fonts.select(family, weight_bucket(500), false);
@@ -1634,6 +1665,9 @@ impl Renderer {
             } else {
                 fill_ascii(self.fonts.face(id_med), &mut advances[1]);
             }
+        }
+        if let Some(display) = self.fonts.display.regular {
+            fill_ascii(self.fonts.face(display), metrics.display.insert([0.5; 95]));
         }
         for family in 1..=2 {
             let (regular, _, _) = self.fonts.select(family, weight_bucket(400), false);

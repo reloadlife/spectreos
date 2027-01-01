@@ -77,3 +77,32 @@ fn moving_by_words_and_selecting() {
     // Alt and an arrow is for the window manager or for going back.
     assert_eq!(arrow(ModifiersState::ALT), None);
 }
+
+#[test]
+fn window_shortcuts_need_ctrl_alone_and_work_on_any_layout() {
+    let (none, control) = (ModifiersState::empty(), ModifiersState::CONTROL);
+    let press = |typed: &str, code, held| {
+        window_key(&Key::Character(typed.into()), PhysicalKey::Code(code), held)
+    };
+    assert_eq!(
+        press("f", KeyCode::KeyF, control),
+        Some(UiKey::Shortcut('f'))
+    );
+    assert_eq!(
+        press("ب", KeyCode::KeyF, control),
+        Some(UiKey::Shortcut('f'))
+    );
+    assert_eq!(
+        press("۲", KeyCode::Digit2, control),
+        Some(UiKey::Shortcut('2'))
+    );
+    assert_eq!(press("f", KeyCode::KeyF, none), None);
+    // AltGr arrives as Ctrl and Alt together, and types.
+    assert_eq!(
+        press("f", KeyCode::KeyF, control | ModifiersState::ALT),
+        None
+    );
+    let named = |key, held| window_key(&Key::Named(key), PhysicalKey::Code(KeyCode::F5), held);
+    assert_eq!(named(NamedKey::F5, none), Some(UiKey::Function(5)));
+    assert_eq!(named(NamedKey::F4, ModifiersState::ALT), None);
+}

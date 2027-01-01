@@ -24,6 +24,17 @@ discard confirmation; Keep editing returns to the full-screen dialog.
 
 This is one family specification; variants share this document. The names describe proposed design scope, not new exported Rust APIs or completed upstream parity.
 
+## In an app's own looks
+
+`Frame::modal` is the shared behavior without Material's looks or motion, for a question in a desktop window. The app gives its size and colors, and builds what is in it:
+
+```rust
+frame.with_enabled(!self.question.is_open(), |frame| self.page(frame));
+let left = frame.modal(&mut self.question, "Delete 3 files?", look, |frame| { /* text and buttons */ });
+```
+
+`Frame::open_modal` opens it in the next frame and remembers what had the keyboard, which gets it back when `ModalState::close` is called. Escape and a click beside the panel close it too, and `modal` then returns true. Nothing in it has the keyboard until Tab is pressed, so a key meant for the page doesn't answer the question. The `packing_list` example has one, and `tools/test-bhoo-desktop.py` answers it on X11 and Windows.
+
 ## State and interaction contract
 
 Own modal focus, accessible title/description, dismissal policy and result; nested dialogs need explicit ownership.

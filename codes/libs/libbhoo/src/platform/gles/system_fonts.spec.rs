@@ -96,7 +96,7 @@ fn an_app_can_bring_its_own_fonts() {
         medium: None,
         bold: Some(regular),
     };
-    let set = FontSet::from_app(&fonts).unwrap();
+    let mut set = FontSet::from_app(&fonts).unwrap();
     let chosen = |weight, italic| set.select(0, weight, italic);
     assert_eq!(chosen(1, false), (0, false, false));
     assert_eq!(chosen(2, false), (0, false, false));
@@ -106,4 +106,9 @@ fn an_app_can_bring_its_own_fonts() {
     assert_eq!(chosen(1, true), (0, true, false));
     // Another script still has a font to look in.
     assert!(set.face(bold).has_char('a'));
+    // Figures look like the rest until they have a font, and then it's used as it is.
+    assert_eq!(set.select(3, 3, false), (bold, false, false));
+    set.set_display(regular).unwrap();
+    let (figures, slanted, thickened) = set.select(3, 3, false);
+    assert!(figures > bold && !slanted && !thickened);
 }

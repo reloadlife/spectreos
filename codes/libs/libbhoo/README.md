@@ -50,7 +50,8 @@ cargo run --release --features desktop --example components
 - **Light and dark:** [`use_color_scheme`](docs/components/theme-tokens.md#light-and-dark) follows the system, and the title bar fits.
 - **Files and folders:** [`file_dialog`](docs/components/file-chooser-integration.md#in-native-windows) shows the system's own dialog.
 - **An app's own look:** its [fonts](docs/components/typography-text.md#an-apps-own-fonts) and [line icons](docs/components/icon.md#icons-of-an-apps-own) can be inside the program.
-- **Window:** `min_size` sets how small it can get. Escape closes a window when nothing in it uses the key; `close_on_escape: false` turns that off for apps people keep open.
+- **Window:** `min_size` sets how small it can get. Escape closes a window when nothing in it uses the key; `close_on_escape: false` turns that off for apps people keep open. `FrameAction::BlockClose` keeps a window open while it finishes something, and `Frame::close_requested` tells that someone wants it closed.
+- **Shortcuts:** [`Key::Shortcut` and `Key::Function`](docs/components/shortcut-hint.md), for Ctrl with a letter or digit and for F1 to F24.
 - **Resources:** an untouched window does not draw. Animations draw no more often than the display can show, even where the driver would allow more, and stop while the window is minimized.
 
 The `desktop_basics` example shows these together with a [map of what fills a folder](docs/components/treemap.md), measured on another thread:
@@ -59,7 +60,7 @@ The `desktop_basics` example shows these together with a [map of what fills a fo
 cargo run --release --features desktop --example desktop_basics -- ~/Downloads
 ```
 
-The `file_list` example is a small file browser with fonts and icons of its own and a [list for mouse and keyboard](docs/components/pick-list.md).
+The `file_list` example is a small file browser with fonts and icons of its own and a [list for mouse and keyboard](docs/components/pick-list.md). `packing_list` has boxes to tick in such a list, shortcuts, and a [question](docs/components/dialog.md#in-an-apps-own-looks) before it does something.
 
 ## Work on other threads
 
@@ -78,7 +79,7 @@ if frame.button(1, "Measure").clicked {
 while let Some(count) = self.measuring.as_ref().and_then(|work| work.take()) { self.count = count; }
 ```
 
-Use `send` for messages that must all arrive, such as results. Dropping the `Background` cancels the work, and work that panics is simply finished. A hidden window doesn't draw; the messages wait. Code with threads of its own can use `Background::pair` or `Frame::waker`. This works in every native window, with both features.
+Use `send` for messages that must all arrive, such as results. Dropping the `Background` cancels the work, and work that panics is simply finished. A hidden window doesn't draw; the messages wait. So does progress that the app leaves for later, to draw it a few times a second; it asks for that frame with `Frame::wake_at`. Code with threads of its own can use `Background::pair` or `Frame::waker`. This works in every native window, with both features.
 
 ## Project Layout & Development Guide
 

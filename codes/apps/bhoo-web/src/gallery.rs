@@ -3500,6 +3500,7 @@ impl Gallery {
                     height: 288.0,
                     row_height: 36.0,
                     count: 100_000,
+                    ..PickList::default()
                 };
                 let answer = f.pick_list(100, list, &mut self.pick_list, |f, row| {
                     let theme = f.theme();

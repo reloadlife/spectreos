@@ -34,7 +34,8 @@ WINDOWS = sys.platform == "win32"
 
 def build():
     """Build each example once and return where cargo put it."""
-    names = dict.fromkeys([*(name for name, _ in EXAMPLES), "text_edit", "desktop_basics", "file_list"])
+    names = dict.fromkeys([*(name for name, _ in EXAMPLES), "text_edit", "desktop_basics", "file_list",
+                           "packing_list"])
     command = ["cargo", "build", "--locked", "--features", "desktop", "--message-format=json"]
     command += [part for name in names for part in ("--example", name)]
     output = subprocess.run(command, cwd=CRATE, check=True, stdout=subprocess.PIPE, text=True)
@@ -312,8 +313,35 @@ class X11User:
     def type(self, text):
         self.run("type", "--delay", "15", text)
 
+    # By its place on the keyboard: xdotool looks for it with other keys held too, and with the
+    # keyboard data of Ubuntu 26.04 it presses Alt+F5.
+    KEYS = {"F5": "71"}
+
     def press(self, *keys):
-        self.run("key", "+".join(keys))
+        self.run("key", "+".join(self.KEYS.get(key, key) for key in keys))
+
+    def close(self):
+        """What a window manager sends for the cross in the title bar."""
+        class Message(ctypes.Structure):
+            _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+                        ("sent", ctypes.c_int), ("display", ctypes.c_void_p),
+                        ("window", ctypes.c_ulong), ("kind", ctypes.c_ulong),
+                        ("format", ctypes.c_int), ("data", ctypes.c_long * 5),
+                        ("rest", ctypes.c_long * 24)]
+        x11 = ctypes.CDLL("libX11.so.6")
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XInternAtom.restype = ctypes.c_ulong
+        x11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+        x11.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long,
+                                   ctypes.POINTER(Message)]
+        x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        display = x11.XOpenDisplay(self.env["DISPLAY"].encode())
+        window = int(self.window)
+        message = Message(type=33, window=window, format=32,
+                          kind=x11.XInternAtom(display, b"WM_PROTOCOLS", 0))
+        message.data[0] = x11.XInternAtom(display, b"WM_DELETE_WINDOW", 0)
+        x11.XSendEvent(display, window, 0, 0, ctypes.byref(message))
+        x11.XCloseDisplay(display)
 
     def copied(self):
         result = subprocess.run(["xclip", "-o", "-selection", "clipboard"], env=self.env,
@@ -331,7 +359,8 @@ class WindowsUser:
     """Somebody at the keyboard and mouse of the running Windows desktop."""
 
     KEYS = {"ctrl": 0x11, "shift": 0x10, "Return": 0x0D, "Left": 0x25, "End": 0x23,
-            "Home": 0x24, "Escape": 0x1B, "BackSpace": 0x08}
+            "Home": 0x24, "Escape": 0x1B, "BackSpace": 0x08, "Tab": 0x09, "space": 0x20, "Down": 0x28,
+            "F5": 0x74}
     EXTENDED, UP = 1, 2
     UNICODE_TEXT, MOVABLE = 13, 2
 
@@ -373,6 +402,10 @@ class WindowsUser:
             self.key(code)
         for code in reversed(codes):
             self.key(code, up=True)
+
+    def close(self):
+        from ctypes import wintypes
+        self.user.PostMessageW(wintypes.HWND(self.window), 0x0010, 0, 0)  # WM_CLOSE
 
     @contextlib.contextmanager
     def clipboard(self):
@@ -549,6 +582,41 @@ def check_list(program, env, folder, backend):
     print(f"PASS: a list with mouse and keyboard, and an app's own fonts and icons on {backend}")
 
 
+def check_window(program, env, folder, backend):
+    """Boxes in a list, shortcuts, a question, and a window that finishes before it closes."""
+    with reporting(program, env, folder) as (process, shows):
+        user = (WindowsUser if WINDOWS else X11User)(env, "Bhoo packing")
+        time.sleep(1)
+        user.click(45, 168)
+        shows("packed 1")
+        user.press("Down")  # Onto the first row, past its title.
+        user.press("space")
+        shows("packed 2")
+        user.press("F5")
+        shows("packed 0")
+        user.press("ctrl", "a")
+        shows("packed 6")
+        user.click(220, 45)
+        shows("asked")
+        user.click(45, 168)  # Under the question: it is only left.
+        shows("left")
+        user.click(220, 45)
+        time.sleep(0.5)
+        user.press("F5")  # Not while it asks.
+        user.press("Tab")
+        user.press("Tab")
+        user.press("Return")
+        shows("unpacking")
+        shows("packed 6")
+        user.close()
+        shows("closing")
+        assert process.poll() is None, "The window closed in the middle of its work"
+        wait_for(lambda: process.poll() is not None, "the window to close")
+        shows("unpacked")
+        assert process.returncode == 0
+    print(f"PASS: boxes in a list, shortcuts, a question, and closing after the work on {backend}")
+
+
 def main():
     programs = build()
     backend = "Windows" if WINDOWS else "X11 + GLES"
@@ -581,6 +649,7 @@ def main():
         check_editing(programs["text_edit"], env, folder, backend)
         check_desktop(programs["desktop_basics"], env, folder, system, backend)
         check_list(programs["file_list"], env, folder, backend)
+        check_window(programs["packing_list"], env, folder, backend)
 
 
 if __name__ == "__main__":

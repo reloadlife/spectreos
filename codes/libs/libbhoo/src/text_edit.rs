@@ -69,7 +69,7 @@ impl TextEditCommand {
             Key::End => TextMove::LineEnd,
             Key::PageUp => TextMove::PageUp,
             Key::PageDown => TextMove::PageDown,
-            Key::Tab | Key::Escape | Key::Menu => return None,
+            Key::Tab | Key::Escape | Key::Menu | Key::Shortcut(_) | Key::Function(_) => return None,
         };
         Some(if key.shift {
             Self::Select(to)

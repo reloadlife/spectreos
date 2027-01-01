@@ -1,5 +1,5 @@
 //! What keys do in editable text on the desktop.
-use crate::{TextEditCommand as Command, TextMove};
+use crate::{Key as UiKey, TextEditCommand as Command, TextMove};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -73,6 +73,45 @@ pub(super) fn edit_key(
     (!text.is_empty()).then_some(EditKey::Command(Command::Insert(text)))
 }
 
+/// A key that means something in a window, whether or not text is being edited.
+pub(super) fn window_key(key: &Key, physical: PhysicalKey, held: ModifiersState) -> Option<UiKey> {
+    let only_control = held.control_key() && !held.alt_key() && !held.super_key();
+    match key {
+        Key::Named(named) => {
+            const NAMED: [NamedKey; 24] = [
+                NamedKey::F1,
+                NamedKey::F2,
+                NamedKey::F3,
+                NamedKey::F4,
+                NamedKey::F5,
+                NamedKey::F6,
+                NamedKey::F7,
+                NamedKey::F8,
+                NamedKey::F9,
+                NamedKey::F10,
+                NamedKey::F11,
+                NamedKey::F12,
+                NamedKey::F13,
+                NamedKey::F14,
+                NamedKey::F15,
+                NamedKey::F16,
+                NamedKey::F17,
+                NamedKey::F18,
+                NamedKey::F19,
+                NamedKey::F20,
+                NamedKey::F21,
+                NamedKey::F22,
+                NamedKey::F23,
+                NamedKey::F24,
+            ];
+            let at = NAMED.iter().position(|one| one == named)?;
+            held.is_empty().then_some(UiKey::Function(at as u8 + 1))
+        }
+        _ if only_control => shortcut(key, physical).map(UiKey::Shortcut),
+        _ => None,
+    }
+}
+
 /// The letter of a shortcut. On layouts without Latin letters, such as Persian, Arabic or
 /// Russian, it is the one in the same place on a US keyboard.
 fn shortcut(key: &Key, physical: PhysicalKey) -> Option<char> {
@@ -84,11 +123,41 @@ fn shortcut(key: &Key, physical: PhysicalKey) -> Option<char> {
     }
     match physical {
         PhysicalKey::Code(KeyCode::KeyA) => Some('a'),
+        PhysicalKey::Code(KeyCode::KeyB) => Some('b'),
         PhysicalKey::Code(KeyCode::KeyC) => Some('c'),
+        PhysicalKey::Code(KeyCode::KeyD) => Some('d'),
+        PhysicalKey::Code(KeyCode::KeyE) => Some('e'),
+        PhysicalKey::Code(KeyCode::KeyF) => Some('f'),
+        PhysicalKey::Code(KeyCode::KeyG) => Some('g'),
+        PhysicalKey::Code(KeyCode::KeyH) => Some('h'),
+        PhysicalKey::Code(KeyCode::KeyI) => Some('i'),
+        PhysicalKey::Code(KeyCode::KeyJ) => Some('j'),
+        PhysicalKey::Code(KeyCode::KeyK) => Some('k'),
+        PhysicalKey::Code(KeyCode::KeyL) => Some('l'),
+        PhysicalKey::Code(KeyCode::KeyM) => Some('m'),
+        PhysicalKey::Code(KeyCode::KeyN) => Some('n'),
+        PhysicalKey::Code(KeyCode::KeyO) => Some('o'),
+        PhysicalKey::Code(KeyCode::KeyP) => Some('p'),
+        PhysicalKey::Code(KeyCode::KeyQ) => Some('q'),
+        PhysicalKey::Code(KeyCode::KeyR) => Some('r'),
+        PhysicalKey::Code(KeyCode::KeyS) => Some('s'),
+        PhysicalKey::Code(KeyCode::KeyT) => Some('t'),
+        PhysicalKey::Code(KeyCode::KeyU) => Some('u'),
         PhysicalKey::Code(KeyCode::KeyV) => Some('v'),
+        PhysicalKey::Code(KeyCode::KeyW) => Some('w'),
         PhysicalKey::Code(KeyCode::KeyX) => Some('x'),
         PhysicalKey::Code(KeyCode::KeyY) => Some('y'),
         PhysicalKey::Code(KeyCode::KeyZ) => Some('z'),
+        PhysicalKey::Code(KeyCode::Digit0) => Some('0'),
+        PhysicalKey::Code(KeyCode::Digit1) => Some('1'),
+        PhysicalKey::Code(KeyCode::Digit2) => Some('2'),
+        PhysicalKey::Code(KeyCode::Digit3) => Some('3'),
+        PhysicalKey::Code(KeyCode::Digit4) => Some('4'),
+        PhysicalKey::Code(KeyCode::Digit5) => Some('5'),
+        PhysicalKey::Code(KeyCode::Digit6) => Some('6'),
+        PhysicalKey::Code(KeyCode::Digit7) => Some('7'),
+        PhysicalKey::Code(KeyCode::Digit8) => Some('8'),
+        PhysicalKey::Code(KeyCode::Digit9) => Some('9'),
         _ => None,
     }
 }

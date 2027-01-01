@@ -225,3 +225,16 @@ fn bold_text_is_measured_with_the_bold_face_where_there_is_one() {
     assert_eq!(metrics.lines(line, 75.0, style(500), |_| {}), 1);
     assert_eq!(metrics.lines(line, 75.0, style(600), |_| {}), 2);
 }
+
+#[test]
+fn common_signs_are_as_wide_as_the_font_has_them() {
+    let style = |weight| TextStyle { size: 10.0, weight, family: FontFamily::Sans, ..TextStyle::default() };
+    let mut metrics = TextMetrics::default();
+    let without = metrics.width("…", style(600));
+    metrics.signs = Some([[0.7; 8], [0.8; 8], [0.9; 8]]);
+    let widths = [400, 500, 600].map(|weight| metrics.width("…", style(weight)).round());
+    assert_eq!((without, widths), (6.0, [7.0, 8.0, 9.0]));
+    // Each cell of a fixed-width font is as wide as the others.
+    let cell = TextStyle { family: FontFamily::Monospace, ..style(400) };
+    assert_eq!(metrics.width("…", cell), 6.0);
+}

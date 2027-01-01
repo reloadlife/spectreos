@@ -35,7 +35,8 @@ pixels while keeping the widget's size and weight. Explicit families can be used
 for font previews and content that needs a particular face. Existing script
 fallbacks continue to supply glyphs.
 
-Layout uses per-family ASCII advance tables. Full shaping-aware measurement
+Layout uses per-family ASCII advance tables. The signs `… “ ” ‘ ’ – — ·` are
+measured too, in the system font. Full shaping-aware measurement
 and mixed-script wrapping remain outside this change. The preference applies
 to Bhoo text commands and native Bhoo hosts. External app rendering follows its
 own toolkit.
@@ -70,6 +71,8 @@ WindowOptions {
 ```
 
 They replace the system's sans-serif family. Other weights and italics are made from them, and scripts, symbols and emoji that they lack still come from the system. The fonts are read where they are in the program, without a copy.
+
+`WindowOptions::display_font` adds one for large figures and titles, which `FontFamily::Display` then uses in every weight. Text without that font stays in the font of everything else.
 
 `Frame::shortened_text` cuts a text that doesn't fit and ends it in an ellipsis.
 

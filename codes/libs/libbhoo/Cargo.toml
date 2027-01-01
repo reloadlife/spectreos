@@ -103,6 +103,10 @@ name = "file_list"
 required-features = ["wayland"]
 
 [[example]]
+name = "packing_list"
+required-features = ["wayland"]
+
+[[example]]
 name = "checkbox_native"
 required-features = ["wayland"]
 
