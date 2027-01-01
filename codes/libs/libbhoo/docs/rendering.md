@@ -36,7 +36,8 @@ Font resolution follows this order:
 
 1. `WindowOptions::font`.
 2. The `BHOO_FONT` environment variable.
-3. A short list of common Adwaita/DejaVu Linux font paths.
+3. Known fonts in the system's font folders: Roboto, Segoe UI and Arial on Windows, then Adwaita, DejaVu, Liberation and Noto, then the main fonts of other Linux distributions.
+4. Any other regular sans-serif font in those folders.
 
 Explicit paths are loaded as supplied; an invalid path produces an error rather than silently selecting another font. Font discovery through fontconfig and bundled fonts are not implemented. NixOS callers should provide a reproducible font path explicitly when the defaults are unavailable.
 

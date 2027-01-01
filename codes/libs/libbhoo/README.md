@@ -2,7 +2,7 @@
 
 Minimal GUI foundations for SpectreOS, written in Rust. The package is `libbhoo`; the Rust API is `bhoo`.
 
-Inspired by CUI's immediate-mode approach. The core provides controlled widgets, shared pointer/keyboard state, focus, bounded motion/effects, cached labels, semantic snapshots, clipping, fixed-height list virtualization, and Android XML layout/widget support. The optional `wayland` feature adds a native Wayland window and an OpenGL ES 3.0 renderer.
+Inspired by CUI's immediate-mode approach. The core provides controlled widgets, shared pointer/keyboard state, focus, bounded motion/effects, cached labels, semantic snapshots, clipping, fixed-height list virtualization, and Android XML layout/widget support. The optional `wayland` feature adds a native Wayland window and an OpenGL ES 3.0 renderer, and the `desktop` feature adds windows on X11 and Windows to it.
 
 Run from this directory (run `make help` for all build, test, web, and WebXDC targets):
 
@@ -14,7 +14,7 @@ make run-components
 make webxdc-gallery
 ```
 
-The example opens a window with a working click counter and a close button. Escape also closes it. Run it inside an active Wayland desktop session. This backend requires Linux, a Wayland compositor, EGL with OpenGL ES 3.0 or newer, libxkbcommon, and a TTF/OTF font. It does not fall back to X11 or desktop OpenGL.
+The example opens a window with a working click counter and a close button. Escape also closes it. Run it inside an active Wayland desktop session. This backend requires Linux, a Wayland compositor, EGL with OpenGL ES 3.0 or newer, libxkbcommon, and a TTF/OTF font. With `wayland` alone it does not fall back to X11 or desktop OpenGL. For other desktops, see [Other Linux desktops and Windows](#other-linux-desktops-and-windows).
 
 Native apps can pass a GLSL ES 3.00 fragment shader to
 `window::run_with_background`. It draws before the UI into the same GLES
@@ -35,6 +35,19 @@ If a default font cannot be found, supply one explicitly (useful on NixOS):
 ```sh
 BHOO_FONT=/absolute/path/to/font.ttf cargo run --release --features wayland --example launcher
 ```
+
+## Other Linux desktops and Windows
+
+Turn on the `desktop` feature instead of `wayland`. The API is the same, and SpectreOS apps, which use `wayland`, are not affected.
+
+```sh
+cargo run --release --features desktop --example components
+```
+
+- **Linux:** opens on Wayland when there is a Wayland session, and on X11 otherwise. Both need EGL with OpenGL ES 3.0. X11 also needs `libX11`, `libXcursor`, `libXi` and `libxkbcommon-x11` at run time.
+- **Windows:** draws with the graphics driver's OpenGL ES 3.0, or with its desktop OpenGL 4.3 or newer when it has no ES. To run where neither works, such as in a virtual machine without graphics, ship ANGLE's `libEGL.dll` and `libGLESv2.dll` beside the program: they draw through Direct3D, and are used first when both are there.
+- **Fonts:** Segoe UI, Georgia and Consolas on Windows; on Linux the usual font folders, including `~/.local/share/fonts`. Emoji from Segoe UI Emoji show in the text's color for now.
+- **Resources:** an untouched window does not draw. Animations draw no more often than the display can show, even where the driver would allow more, and stop while the window is minimized.
 
 ## Project Layout & Development Guide
 
@@ -65,8 +78,8 @@ Unit tests live next to their source file with the **exact same filename stem** 
 
 ## Window and renderer
 
-- `winit`: Wayland window, events, physical/logical coordinates, and redraw notifications.
-- `glutin` / `glutin-winit`: EGL surface and explicitly requested GLES 3.0 context with VSync.
+- `winit`: native window, events, physical/logical coordinates, and redraw notifications.
+- `glutin` / `glutin-winit`: window surface and explicitly requested GLES 3.0 context (`src/platform/context.rs`). `src/platform/pacing.rs` keeps frames to the display's rate.
 - `glow`: GLES calls and custom GLSL ES 3.00 shaders (`src/platform/gles/shaders.rs`).
 - `fontdue`: glyph rasterization into a fixed grayscale atlas (`src/platform/gles/atlas.rs`, `fonts.rs`).
 - `bytemuck`: safe conversion of vertex floats to upload bytes.
@@ -82,7 +95,7 @@ Read the technical documentation under [docs/](docs/README.md), including:
 - [Component Catalog](docs/components/README.md) — per-family specifications, tokens, and motion records.
 - [Goal & Review Workflow](docs/goal.md) — overall Android UI and Material Design 3 parity goal.
 
-This is an ordinary Wayland toplevel, not yet a layer-shell launcher surface. Text currently uses individual glyph advances: Persian/Arabic shaping, bidi, font fallback, native text editing, and IME remain future work. Native screen-reader integration, full widget variants, atlas paging/eviction, and partial repainting remain ongoing. A full atlas produces an error rather than silently corrupting text.
+On Wayland this is an ordinary toplevel, not yet a layer-shell launcher surface. Text currently uses individual glyph advances: Persian/Arabic shaping, bidi, font fallback, native text editing, and IME remain future work. Native screen-reader integration, full widget variants, atlas paging/eviction, and partial repainting remain ongoing. A full atlas produces an error rather than silently corrupting text.
 
 ## Validation
 
@@ -99,6 +112,14 @@ python3 tools/test-bhoo-wayland.py
 ```
 
 It starts isolated Weston sessions at 1× and 2× scale and checks launcher/gallery framebuffer pixels, disabled fill, text and clipping, including the gallery with reduced motion. It uses Mesa software rendering for repeatability; it is not a hardware performance benchmark.
+
+For the `desktop` feature, run this on Linux with Xvfb installed, or on Windows:
+
+```sh
+python3 tools/test-bhoo-desktop.py
+```
+
+It checks the same pixels on X11 (1× and 2×) or Windows, that an endless animation keeps to the display's rate, and that an untouched window uses next to no processor time. On Windows, set `BHOO_ANGLE` to a folder with ANGLE's two libraries to test with them.
 
 Dev/test builds omit debug information and incremental caches; release strips symbols and uses thin LTO. Use `cargo clean --profile dev` to reclaim debug/test build artifacts while retaining release output.
 

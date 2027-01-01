@@ -122,6 +122,10 @@ class CratesIndexWaitTests(unittest.TestCase):
 
 class SyncGitRepoTests(unittest.TestCase):
     def setUp(self):
+        # CI runs these for pull requests too, where sync refuses to write.
+        patcher = mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name) / "repo"
         self.remote = Path(self.tmp.name) / "remote.git"

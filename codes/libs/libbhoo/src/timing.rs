@@ -194,7 +194,12 @@ impl Tween {
             } else {
                 1.0
             };
-            self.value = self.from + (self.target - self.from) * self.easing.sample(progress);
+            self.value = if progress < 1.0 {
+                self.from + (self.target - self.from) * self.easing.sample(progress)
+            } else {
+                // Rounding can leave the sum next to the target, and then it would never rest.
+                self.target
+            };
         }
     }
     pub fn moving(&self) -> bool {
@@ -204,6 +209,19 @@ impl Tween {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn every_transition_comes_to_rest() {
+        let spec = TweenSpec::new(0.15, Easing::Cubic([0.4, 0.0, 0.2, 1.0]));
+        for from in 0..=255u8 {
+            for to in 0..=255u8 {
+                let (from, to) = (f32::from(from) / 255.0, f32::from(to) / 255.0);
+                let mut tween = Tween::at(from);
+                tween.sample_css(0.0, to, spec, spec, false);
+                assert_eq!(tween.sample_css(1.0, to, spec, spec, false), to);
+                assert!(!tween.moving(), "{from} to {to}");
+            }
+        }
+    }
     #[test]
     fn reversal_samples_old_presentation_before_retarget() {
         let mut t = Tween::default();

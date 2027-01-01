@@ -572,7 +572,7 @@ impl Default for GlassLensCommand {
             droplet_count: 0,
             blob: [0.0; 6],
             blob_neck: [0.0; 2],
-            light_dir: [0.7071, -0.7071],
+            light_dir: [std::f32::consts::FRAC_1_SQRT_2, -std::f32::consts::FRAC_1_SQRT_2],
             light_mix: 0.0,
             glow: [0.0; 4],
             pointer_light: [0.0; 4],

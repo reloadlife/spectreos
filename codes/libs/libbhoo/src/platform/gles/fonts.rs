@@ -1,4 +1,4 @@
-use super::{Renderer, Result};
+use super::{Renderer, Result, system_fonts, system_fonts::Family};
 use crate::{FontFamily, TextStyle, fast_hash::FastHashMap};
 use harfrust::{Buffer, Direction, Font as HbFont, ShapeOptions, ShaperFont, shape};
 use skrifa::{
@@ -86,6 +86,8 @@ impl OutlinePen for ZenoPen<'_> {
 pub(super) enum FontBytes {
     #[cfg(unix)]
     Mmap { ptr: *const u8, len: usize },
+    #[cfg(windows)]
+    Mapped(super::system_fonts::MappedFile),
     Owned(Vec<u8>),
 }
 
@@ -98,6 +100,8 @@ impl AsRef<[u8]> for FontBytes {
         match self {
             #[cfg(unix)]
             Self::Mmap { ptr, len } => unsafe { std::slice::from_raw_parts(*ptr, *len) },
+            #[cfg(windows)]
+            Self::Mapped(file) => file.bytes(),
             Self::Owned(v) => v.as_slice(),
         }
     }
@@ -158,6 +162,10 @@ impl FontBytes {
                     len,
                 });
             }
+        }
+        #[cfg(windows)]
+        if let Some(file) = super::system_fonts::MappedFile::open(path) {
+            return Ok(Self::Mapped(file));
         }
         Ok(Self::Owned(std::fs::read(path)?))
     }
@@ -527,7 +535,8 @@ pub(super) struct FontSet {
 }
 
 /// Discover system font directories across NixOS (`/etc/fonts/conf.d/00-nixos-cache.conf`,
-/// `/etc/fonts/fonts.conf`), `BHOO_FONT_DIRS`, and standard FHS font roots.
+/// `/etc/fonts/fonts.conf`), `BHOO_FONT_DIRS`, standard FHS font roots, and the
+/// font folders of other Linux desktops and Windows.
 pub(crate) fn discover_system_font_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut push_dir = |p: PathBuf| {
@@ -598,21 +607,31 @@ pub(crate) fn discover_system_font_dirs() -> Vec<PathBuf> {
     ] {
         push_dir(PathBuf::from(dir));
     }
+    for dir in system_fonts::desktop_dirs() {
+        push_dir(dir);
+    }
     dirs
 }
 
-/// Locate the best available primary UI font (preferring Roboto, then Adwaita/DejaVu/Liberation/Noto).
+/// Locate the best available primary UI font (preferring Roboto, then Segoe UI on Windows, then
+/// Adwaita/DejaVu/Liberation/Noto, then whatever else the system has).
 #[cfg_attr(not(feature = "wayland"), allow(dead_code))]
 pub(crate) fn find_default_primary_font() -> Option<PathBuf> {
     let dirs = discover_system_font_dirs();
-    for name in [
-        "Roboto-Regular.ttf",
-        "RobotoStatic-Regular.ttf",
-        "AdwaitaSans-Regular.ttf",
-        "DejaVuSans.ttf",
-        "LiberationSans-Regular.ttf",
-        "NotoSans-Regular.ttf",
-    ] {
+    let windows = system_fonts::WINDOWS_SANS
+        .iter()
+        .map(|family| family.regular)
+        .filter(|_| cfg!(windows));
+    for name in ["Roboto-Regular.ttf", "RobotoStatic-Regular.ttf"]
+        .into_iter()
+        .chain(windows)
+        .chain([
+            "AdwaitaSans-Regular.ttf",
+            "DejaVuSans.ttf",
+            "LiberationSans-Regular.ttf",
+            "NotoSans-Regular.ttf",
+        ])
+    {
         for dir in &dirs {
             let candidate = dir.join(name);
             if candidate.is_file() {
@@ -620,7 +639,7 @@ pub(crate) fn find_default_primary_font() -> Option<PathBuf> {
             }
         }
     }
-    None
+    system_fonts::other_primary_font(&dirs)
 }
 
 impl FontSet {
@@ -689,6 +708,27 @@ impl FontSet {
                 }
             }
             None
+        };
+
+        // Every style of one family, from the first folder that has it.
+        let load_family = |faces: &mut Vec<FontSlot>, family: &Family| -> Option<FamilyFaces> {
+            let dir = dirs.iter().find(|dir| dir.join(family.regular).is_file())?;
+            let mut add = |name: Option<&str>| try_add(faces, &dir.join(name?));
+            Some(FamilyFaces {
+                light: add(family.light),
+                regular: add(Some(family.regular)),
+                medium: add(family.medium),
+                bold: add(family.bold),
+                black: add(family.black),
+                italic: add(family.italic),
+                bold_italic: add(family.bold_italic),
+            })
+        };
+        let load_windows = |faces: &mut Vec<FontSlot>, families: &[Family]| {
+            families
+                .iter()
+                .filter(|_| cfg!(windows))
+                .find_map(|family| load_family(faces, family))
         };
 
         let sans_light = load_sibling(&mut faces, &["-Light", "Light"]).or_else(|| {
@@ -772,6 +812,16 @@ impl FontSet {
             black: sans_black,
             italic: sans_italic,
             bold_italic: sans_bold_italic,
+        };
+        // Keep one family's styles together, whatever else is installed.
+        let sans = match system_fonts::family_of(&system_fonts::WINDOWS_SANS, primary_path)
+            .and_then(|family| load_family(&mut faces, family))
+        {
+            Some(known) => FamilyFaces {
+                regular: Some(0),
+                ..known
+            },
+            None => sans,
         };
 
         let serif = FamilyFaces {
@@ -859,6 +909,9 @@ impl FontSet {
             ),
         };
 
+        let serif = load_windows(&mut faces, &system_fonts::WINDOWS_SERIF).unwrap_or(serif);
+        let mono = load_windows(&mut faces, &system_fonts::WINDOWS_MONO).unwrap_or(mono);
+
         // Fallback faces for Persian/Arabic scripts & UI symbols missing in primary Latin face.
         let mut fallbacks = Vec::new();
         for candidates in [
@@ -871,7 +924,10 @@ impl FontSet {
             &["NotoSansHebrew-Regular.ttf"][..],
             &["DejaVuSans.ttf"][..],
             &["NotoSansSymbols2-Regular.ttf", "AdwaitaSans-Regular.ttf"][..],
-        ] {
+        ]
+        .into_iter()
+        .chain(system_fonts::DESKTOP_FALLBACKS)
+        {
             if let Some(id) = load_from_dirs(&mut faces, candidates) {
                 fallbacks.push(id);
             }
@@ -887,6 +943,8 @@ impl FontSet {
             "JoyPixels-Color.ttf",
             "AppleColorEmoji.ttc",
             "AppleColorEmoji.ttf",
+            // Windows. Its color layers are not drawn yet, so these show in the text's color.
+            "seguiemj.ttf",
         ];
         let mut system_emoji_face = None;
         'emoji_search: for name in emoji_candidates {
