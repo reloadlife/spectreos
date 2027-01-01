@@ -313,8 +313,12 @@ class X11User:
     def type(self, text):
         self.run("type", "--delay", "15", text)
 
+    # By its place on the keyboard: xdotool looks for it with other keys held too, and with the
+    # keyboard data of Ubuntu 26.04 it presses Alt+F5.
+    KEYS = {"F5": "71"}
+
     def press(self, *keys):
-        self.run("key", "+".join(keys))
+        self.run("key", "+".join(self.KEYS.get(key, key) for key in keys))
 
     def close(self):
         """What a window manager sends for the cross in the title bar."""
