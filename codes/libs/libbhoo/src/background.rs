@@ -132,7 +132,7 @@ impl<M> Background<M> {
     }
 
     /// Wait until there is a message, the work has finished, or the time is over.
-    #[cfg_attr(not(all(feature = "desktop", target_os = "linux")), allow(dead_code))]
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
     pub(crate) fn wait(&self, until: Instant) {
         let mut state = self.0.state();
         while state.messages.is_empty() && !state.finished {

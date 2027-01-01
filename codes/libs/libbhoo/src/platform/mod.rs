@@ -3,7 +3,9 @@
 pub mod gles;
 #[cfg(feature = "wayland")]
 mod clipboard;
-#[cfg(all(feature = "desktop", target_os = "linux"))]
+#[cfg(feature = "desktop")]
+#[cfg_attr(windows, path = "color_scheme/windows.rs")]
+#[cfg_attr(not(windows), path = "color_scheme/linux.rs")]
 mod color_scheme;
 #[cfg(feature = "wayland")]
 mod context;

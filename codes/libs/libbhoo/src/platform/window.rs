@@ -45,7 +45,7 @@ const SESSION_CHECK: Duration = Duration::from_secs(1);
 /// How often a window that is drawing looks at which display it is on.
 const DISPLAY_CHECK: Duration = Duration::from_secs(1);
 /// How long the first frame waits to hear whether the system is light or dark.
-#[cfg(all(feature = "desktop", target_os = "linux"))]
+#[cfg(feature = "desktop")]
 const SCHEME_WAIT: Duration = Duration::from_millis(150);
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -145,7 +145,7 @@ pub fn run_with_background(
         script,
         fragment,
         build,
-        #[cfg(all(feature = "desktop", target_os = "linux"))]
+        #[cfg(feature = "desktop")]
         system_scheme: super::color_scheme::follow(waker.clone()),
         ui: Ui {
             waker,
@@ -225,13 +225,6 @@ fn waker(proxy: EventLoopProxy<()>) -> Waker {
     })
 }
 
-fn color_scheme(theme: Theme) -> ColorScheme {
-    match theme {
-        Theme::Light => ColorScheme::Light,
-        Theme::Dark => ColorScheme::Dark,
-    }
-}
-
 /// Whether the compositor tells this app when to draw, as Wayland ones do.
 fn compositor_paces(event_loop: &ActiveEventLoop) -> bool {
     #[cfg(target_os = "linux")]
@@ -288,8 +281,11 @@ impl Graphics {
             .with_inner_size(LogicalSize::new(options.size[0], options.size[1]));
         let attributes = with_app_id(attributes, app_id, &options.title);
         // Windows can need several tries, and shows an empty white window until the first frame.
+        // With a theme of its own, winit leaves the title bar to us when the system's changes.
         #[cfg(windows)]
-        let attributes = attributes.with_visible(false);
+        let attributes = attributes
+            .with_visible(false)
+            .with_theme(Some(Theme::Light));
         let Opened {
             gl,
             surface,
@@ -551,7 +547,7 @@ struct App<F> {
     pointer_shape: PointerShape,
     /// The text field that had the keyboard when the window lost it.
     refocus: Option<u64>,
-    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    #[cfg(feature = "desktop")]
     system_scheme: crate::Background<Option<ColorScheme>>,
     /// What the window's title bar was last told to look like.
     drawn_scheme: Option<ColorScheme>,
@@ -615,13 +611,30 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> App<F> {
             #[cfg(not(feature = "desktop"))]
             drop(request);
         }
-        let drawn = self.ui.drawn_color_scheme();
+        self.fit_title_bar();
+    }
+
+    fn fit_title_bar(&mut self) {
+        let Some(graphics) = &self.graphics else {
+            return;
+        };
+        // An app that doesn't say what it draws gets the system's title bar.
+        let system = self.ui.color_scheme.filter(|_| cfg!(windows));
+        let drawn = self.ui.drawn_color_scheme().or(system);
         if drawn != self.drawn_scheme {
             self.drawn_scheme = drawn;
             graphics.window.set_theme(drawn.map(|scheme| match scheme {
                 ColorScheme::Light => Theme::Light,
                 ColorScheme::Dark => Theme::Dark,
             }));
+        }
+    }
+
+    /// Take the system's light or dark setting, when there is news about it.
+    fn hear_color_scheme(&mut self) {
+        #[cfg(feature = "desktop")]
+        while let Some(scheme) = self.system_scheme.take() {
+            self.ui.color_scheme = scheme;
         }
     }
 
@@ -648,6 +661,7 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> App<F> {
         if self.occluded {
             return Ok(());
         }
+        self.hear_color_scheme();
         let Some(graphics) = self.graphics.as_mut() else {
             return Ok(());
         };
@@ -701,10 +715,6 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> App<F> {
             width: logical.width,
             height: logical.height,
         });
-        #[cfg(all(feature = "desktop", target_os = "linux"))]
-        while let Some(scheme) = self.system_scheme.take() {
-            self.ui.color_scheme = scheme;
-        }
         let previous_focus = self.ui.focused();
         let mut requested = None;
         let mut active_bounds = None;
@@ -878,16 +888,18 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                 if self.options.password_ime {
                     graphics.window.set_ime_purpose(ImePurpose::Password);
                 }
-                // Linux says nothing here. There the desktop's own setting is used.
-                if let Some(theme) = graphics.window.theme() {
-                    self.ui.color_scheme = Some(color_scheme(theme));
-                }
-                #[cfg(all(feature = "desktop", target_os = "linux"))]
+                #[cfg(feature = "desktop")]
                 self.system_scheme.wait(Instant::now() + SCHEME_WAIT);
-                #[cfg(windows)]
-                graphics.window.set_visible(true);
+                self.hear_color_scheme();
+                let graphics = self.graphics.insert(graphics);
                 graphics.window.request_redraw();
-                self.graphics = Some(graphics);
+                #[cfg(windows)]
+                {
+                    self.fit_title_bar();
+                    if let Some(graphics) = &self.graphics {
+                        graphics.window.set_visible(true);
+                    }
+                }
             }
             Err(error) => self.fail(event_loop, error),
         }
@@ -1215,12 +1227,6 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                 self.input.cancel();
                 request_frame(&mut self.pacer, &graphics.window);
             }
-            WindowEvent::ThemeChanged(theme) => {
-                self.ui.color_scheme = Some(color_scheme(theme));
-                // Windows has just given the title bar the system's colors.
-                self.drawn_scheme = None;
-                request_frame(&mut self.pacer, &graphics.window);
-            }
             WindowEvent::Occluded(occluded) => {
                 if occluded {
                     self.hide();
@@ -1265,8 +1271,6 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                 request_frame(&mut self.pacer, &graphics.window);
             }
             WindowEvent::Focused(true) => {
-                // Windows takes the title bar's colors back when its settings change.
-                self.drawn_scheme = None;
                 self.input.events.push_back(Queued {
                     input: Input {
                         pointer: self.input.pointer,
