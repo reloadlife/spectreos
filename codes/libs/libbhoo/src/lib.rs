@@ -4,8 +4,13 @@
 extern crate self as bhoo;
 use unicode_segmentation::UnicodeSegmentation;
 
+mod background;
 pub mod crop;
+#[cfg(test)]
+#[path = "desktop.spec.rs"]
+mod desktop_tests;
 pub(crate) mod fast_hash;
+mod file_dialog;
 pub mod icons;
 pub mod media;
 pub mod monet;
@@ -32,7 +37,9 @@ pub use text::{inspect_emoji_font, load_session_emoji_font};
 pub use text_edit::{TextEditCommand, TextEditor, TextMove};
 pub use text_layout::{TextCluster, TextShaper};
 
+pub use background::{Background, Reporter, Waker};
 pub use crop::{CropUpdate, CropViewportState};
+pub use file_dialog::{FileDialog, FileDialogKind, FileDialogRequest};
 #[cfg(feature = "gles")]
 pub use glow;
 pub use icons::SystemIcon;
@@ -81,9 +88,10 @@ pub use systems::material::{
     TextFieldStyle, TimePickerMode, TimePickerOptions, TimePickerState, ToastOptions, ToastState,
     ToolbarAction, ToolbarFabPosition, ToolbarFabSelection, ToolbarKind, ToolbarState,
     TopAppBarMaterialAction, TopAppBarScrollBehavior, TopAppBarState, TopAppBarVariant, TreeItem,
-    TreeState, WindowFrameAction, WindowFrameOptions, WindowFrameState, container_transform_rect,
-    hue_to_color, loading, month_days, progress, pull_refresh, segmented_card_radii, snackbar,
-    time_picker_label, time_picker_label_24h, time_picker_label_step, weekday,
+    TreeState, TreemapResponse, TreemapTile, WindowFrameAction, WindowFrameOptions,
+    WindowFrameState, container_transform_rect, hue_to_color, loading, month_days, progress,
+    pull_refresh, segmented_card_radii, snackbar, time_picker_label, time_picker_label_24h,
+    time_picker_label_step, treemap_layout, weekday,
 };
 
 /// Direction of a decorative divider's long axis.
@@ -249,6 +257,13 @@ impl Default for Theme {
         }
     }
 }
+/// Whether the system wants apps to be light or dark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorScheme {
+    Light,
+    Dark,
+}
+
 impl Theme {
     /// Material Design 3 light theme preset (matching Bhoo's dark `Theme::default()`).
     pub fn light() -> Self {
@@ -820,6 +835,12 @@ pub struct Ui {
     pub motion_scheme: MotionScheme,
     /// Whether Shift is down, which makes a click extend the selection in text.
     pub shift: bool,
+    /// How work on other threads asks for a frame. The host sets it.
+    pub waker: Waker,
+    /// What the system prefers, as far as the host knows.
+    pub color_scheme: Option<ColorScheme>,
+    drawn_scheme: Option<ColorScheme>,
+    file_dialogs: Vec<FileDialogRequest>,
     text_edits: Vec<TextEditCommand>,
     editing: Option<Editing>,
     copied: Option<String>,
@@ -867,6 +888,10 @@ impl Default for Ui {
             motion_preference: MotionPreference::Full,
             motion_scheme: MotionScheme::Standard,
             shift: false,
+            waker: Waker::default(),
+            color_scheme: None,
+            drawn_scheme: None,
+            file_dialogs: Vec::new(),
             text_edits: Vec::new(),
             editing: None,
             copied: None,
@@ -942,6 +967,15 @@ impl Ui {
     pub fn take_copied_text(&mut self) -> Option<String> {
         self.copied.take()
     }
+    /// The color scheme the app said it draws in, for the window's title bar.
+    pub fn drawn_color_scheme(&self) -> Option<ColorScheme> {
+        self.drawn_scheme
+    }
+    /// The file dialogs the last frame asked for. The next frame lets go of any that are left,
+    /// as if they were cancelled.
+    pub fn take_file_dialogs(&mut self) -> Vec<FileDialogRequest> {
+        std::mem::take(&mut self.file_dialogs)
+    }
     /// What the pointer should look like after the last frame.
     pub fn pointer_shape(&self) -> PointerShape {
         self.pointer_shape
@@ -999,6 +1033,8 @@ impl Ui {
         build: impl FnOnce(&mut Frame<'_>),
     ) {
         self.epoch = self.epoch.wrapping_add(1);
+        self.waker.answer();
+        self.file_dialogs.clear();
         if input.time.is_finite() {
             self.time = input.time.max(self.time);
         }
@@ -1200,6 +1236,70 @@ impl Frame<'_> {
     }
     pub fn input(&self) -> Input {
         self.input
+    }
+    /// Draw with other colors from here on, in this frame and the next ones.
+    pub fn set_theme(&mut self, theme: Theme) {
+        if theme.background != self.ui.theme.background {
+            self.commands.push(DrawCommand::Clear(theme.background));
+        }
+        self.ui.theme = theme;
+    }
+    /// What the system prefers, or nothing when it doesn't say. A change draws a new frame.
+    pub fn color_scheme(&self) -> Option<ColorScheme> {
+        self.ui.color_scheme
+    }
+    /// Use the light or the dark theme: the one in `choice`, or else the one the system prefers,
+    /// or light when it doesn't say. Changes fade, and the window's title bar follows. Call it
+    /// first in every frame.
+    pub fn use_color_scheme(
+        &mut self,
+        choice: Option<ColorScheme>,
+        light: Theme,
+        dark: Theme,
+    ) -> ColorScheme {
+        const ID: u64 = 0x6268_6f6f_7363_686d;
+        const FADE: timing::TweenSpec = timing::TweenSpec::new(0.2, timing::Easing::Standard);
+        let scheme = choice
+            .or(self.ui.color_scheme)
+            .unwrap_or(ColorScheme::Light);
+        let target = f32::from(scheme == ColorScheme::Dark);
+        let darkness = self.ui.motion.css_tween(ID, 0, target, target, FADE, FADE);
+        self.ui.drawn_scheme = Some(scheme);
+        self.set_theme(light.mix(dark, darkness));
+        scheme
+    }
+    /// Asks for a frame from another thread.
+    pub fn waker(&self) -> Waker {
+        self.ui.waker.clone()
+    }
+    /// Run `work` on another thread and keep what this returns to receive its messages. They
+    /// wake the window. For example:
+    ///
+    /// ```no_run
+    /// # let mut view = |frame: &mut bhoo::Frame<'_>, size: &mut Option<u64>,
+    /// #     measuring: &mut Option<bhoo::Background<u64>>| {
+    /// if frame.button(1, "Measure").clicked {
+    ///     *measuring = Some(frame.background(|report| {
+    ///         let mut total = 0;
+    ///         for entry in std::fs::read_dir(".").into_iter().flatten().flatten() {
+    ///             if report.is_cancelled() {
+    ///                 return;
+    ///             }
+    ///             total += entry.metadata().map_or(0, |found| found.len());
+    ///             report.update(total);
+    ///         }
+    ///     }));
+    /// }
+    /// while let Some(total) = measuring.as_ref().and_then(|work| work.take()) {
+    ///     *size = Some(total);
+    /// }
+    /// # };
+    /// ```
+    pub fn background<M: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Reporter<M>) + Send + 'static,
+    ) -> Background<M> {
+        Background::start(self.waker(), work)
     }
     /// Consume a text-field tap so the host can show its input method.
     /// Call after building the interactive view.

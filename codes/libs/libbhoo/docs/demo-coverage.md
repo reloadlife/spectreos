@@ -48,6 +48,7 @@ Logical state commits immediately, exit content stops receiving input, closed ov
 | [Sort header](components/sort-header.md) | Sort-direction toggle with reordered sample rows. | Sort announcements, multi-column data model and header semantics. |
 | [Paginator](components/paginator.md) | Bounded previous/next paging with a correctly clamped range label. | Page-size selector, first/last controls and localization. |
 | [Tree](components/tree.md) | Expandable nested sample rows and child selection. | Tree roles, roving arrow-key navigation and lazy nested models. |
+| [Treemap](components/treemap.md) | A disk's folders by size, with opening, going back, arrow keys and free space that can't be chosen. | Nested levels in one map, animated changes of level, and a comparison with other toolkits. |
 | [Stepper](components/stepper.md) | Three-step navigation, required account entry and bounded next/back. | Nonlinear/optional steps, error presentation and complete workflow semantics. |
 | [Grid list / image list](components/grid-list-image-list.md) | Four selectable application tiles in two columns. | Image resource/loading/cropping behavior and responsive tile sizing. |
 | [Avatar](components/avatar.md) | Caller-owned image, centered initials and Material person fallback; circle, rounded and square; simulated image failure. | Host image loading, image transitions, complete avatar tokens and visual parity. |
@@ -69,6 +70,6 @@ Logical state commits immediately, exit content stops receiving input, closed ov
 | [Breadcrumb](components/breadcrumb.md) | Three navigable path levels with selected content. | Overflow/collapse, current-page semantics and arbitrary hierarchical model. |
 | [Numeric field / spin box](components/numeric-field-spin-box.md) | Bounded increment/decrement and quantity slider. | Numeric text editing/parsing, locale and spinbutton semantics. |
 | [Color picker](components/color-picker.md) | Keyboard/pointer hue selection and RGB swatch. | Saturation/value, alpha, text input and color-space management. |
-| [File chooser integration](components/file-chooser-integration.md) | Real browser file chooser and selected filename; no upload or file-content read. | Wayland desktop portal open/save/multi-selection adapter. |
+| [File chooser integration](components/file-chooser-integration.md) | Real browser file chooser and selected filename; no upload or file-content read. | The web demo uses the browser's own chooser; `Frame::file_dialog` is for native windows. |
 | [Empty/error state](components/empty-error-state.md) | Empty/error/recovered states with clear-filter/retry actions. | Application error model and announcement adapter. |
 | [Notification surface](components/notification-surface.md) | Notification content with reversible reveal/fade and dismiss/view actions. | System notification service, privacy, urgency, queueing and announcements. |

@@ -19,7 +19,7 @@ python3 tools/test-bhoo-wayland.py
 
 The headless test requires Python 3, Cargo, Weston, libxkbcommon, an EGL/GLES implementation, and a readable font. Set `BHOO_FONT` if necessary. It creates temporary runtime directories and compositor sockets, forces Mesa software rendering for the test clients, and cleans up its Weston processes.
 
-The `desktop` feature has its own test for X11 (needs Xvfb, xdotool and xclip) and Windows:
+The `desktop` feature has its own test for X11 (needs Xvfb, xdotool, xclip, dbus-daemon, python3-dbus and python3-gi) and Windows:
 
 ```sh
 python3 tools/test-bhoo-desktop.py

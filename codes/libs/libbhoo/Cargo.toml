@@ -29,7 +29,7 @@ default = []
 gles = ["dep:glow", "dep:harfrust", "dep:skrifa", "dep:zeno", "dep:unicode-bidi", "dep:bytemuck", "dep:png"]
 wayland = ["gles", "dep:winit", "dep:glutin", "dep:glutin-winit", "dep:raw-window-handle", "dep:smithay-clipboard"]
 # Windows on ordinary Linux desktops (Wayland or X11) and on Windows.
-desktop = ["wayland", "dep:arboard", "winit/x11", "glutin/x11", "glutin/wgl", "glutin-winit/x11", "glutin-winit/wgl"]
+desktop = ["wayland", "dep:arboard", "dep:libloading", "dep:rfd", "dep:windows-sys", "winit/x11", "glutin/x11", "glutin/wgl", "glutin-winit/x11", "glutin-winit/wgl"]
 
 [dependencies]
 regex = { version = "=1.13.2", default-features = false, features = ["std", "perf", "unicode-perl"] }
@@ -52,9 +52,14 @@ unicode-width = { version = "=0.2.2", default-features = false }
 [target.'cfg(target_os = "linux")'.dependencies]
 # The last version on winit's release of the Wayland toolkit, so that there is only one.
 smithay-clipboard = { version = "=0.7.2", optional = true }
+libloading = { version = "0.8", optional = true }
 
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 arboard = { version = "3.7", default-features = false, optional = true }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading"], optional = true }
 
 [[example]]
 name = "launcher"
@@ -87,6 +92,10 @@ required-features = ["wayland"]
 
 [[example]]
 name = "text_edit"
+required-features = ["wayland"]
+
+[[example]]
+name = "desktop_basics"
 required-features = ["wayland"]
 
 [[example]]

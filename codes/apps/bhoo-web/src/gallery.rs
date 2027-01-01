@@ -3492,6 +3492,55 @@ impl Gallery {
                 let counts=f.avatar_group_with_options(&items,AvatarGroupOptions{max:if limited{3}else{5},total:larger_total.then_some(10),overlap:if tighter{16.0}else{8.0},shape:if square{AvatarShape::Square}else{AvatarShape::Circle},rtl,..AvatarGroupOptions::default()});
                 f.label(format!("{} shown · {} more",counts.shown,counts.surplus));
             }
+            "treemap" => {
+                const DISK: [(&str, &str, f64); 7] = [
+                    ("Videos", "212 GB", 212.0),
+                    ("Applications", "96 GB", 96.0),
+                    ("Photos", "74 GB", 74.0),
+                    ("Free space", "61 GB", 61.0),
+                    ("Music", "31 GB", 31.0),
+                    ("Documents", "18 GB", 18.0),
+                    ("Downloads", "9 GB", 9.0),
+                ];
+                const VIDEOS: [(&str, &str, f64); 4] = [
+                    ("Holidays", "120 GB", 120.0),
+                    ("Birthday", "52 GB", 52.0),
+                    ("Screen recordings", "30 GB", 30.0),
+                    ("Other", "10 GB", 10.0),
+                ];
+                let inside = self.open;
+                let items: &[(&str, &str, f64)] = if inside { &VIDEOS } else { &DISK };
+                let tiles: Vec<TreemapTile<'_>> = items
+                    .iter()
+                    .map(|&(label, detail, value)| TreemapTile {
+                        label,
+                        detail,
+                        value,
+                        enabled: label != "Free space",
+                        ..TreemapTile::default()
+                    })
+                    .collect();
+                if f.button_with(
+                    99,
+                    "Back to the disk",
+                    Options {
+                        enabled: inside,
+                        ..Options::default()
+                    },
+                )
+                .clicked
+                {
+                    self.open = false;
+                }
+                let map = f.treemap(100, "What fills the disk", 320.0, &tiles, None);
+                match map.pointed {
+                    Some(index) => f.label(format!("{} · {}", items[index].0, items[index].1)),
+                    None => f.label("Videos opens. Arrow keys go from tile to tile."),
+                }
+                if !inside && map.clicked == Some(0) {
+                    self.open = true;
+                }
+            }
             "alert" => {
                 f.label("Feedback messages");
                 for (i, (message, severity)) in [

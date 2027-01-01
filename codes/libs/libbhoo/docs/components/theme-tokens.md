@@ -21,6 +21,12 @@ Resolve semantic color, type, shape, spacing, density and motion values; invalid
 
 The proposed public contract should expose the value/state and action results described above. The caller owns application data. Preserve stable IDs and prevent stale callbacks after removal. Final Rust signatures remain open until the supporting input, layout and semantic infrastructure is available.
 
+### Light and dark
+
+`Frame::use_color_scheme(choice, light, dark)`, called first in every frame, draws with the theme for the user's choice, or else the one the system prefers, or else the light one. Changes fade in 200 ms, or at once with reduced motion, and the window's title bar follows.
+
+With the `desktop` feature the window knows what the system prefers and hears about changes: from Windows, and on Linux from the desktop portal's `color-scheme` setting. It sleeps until then. Linux programs ask through the system's `libdbus-1.so.3`; without it, without a portal, or with only the `wayland` feature, `Frame::color_scheme` is `None`. Another host sets `Ui::color_scheme` and reads `Ui::drawn_color_scheme`.
+
 ## Motion and animation
 
 Color-only transitions may interpolate; font/density changes are discrete layout invalidations by default.

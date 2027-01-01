@@ -225,7 +225,7 @@
   },
   "file-chooser-integration": {
     "demonstrates": "Real browser file chooser and selected filename; no upload or file-content read.",
-    "remaining": "Wayland desktop portal open/save/multi-selection adapter."
+    "remaining": "The web demo uses the browser's own chooser; Frame::file_dialog is for native windows."
   },
   "empty-error-state": {
     "demonstrates": "Empty/error/recovered states with clear-filter/retry actions.",
@@ -342,5 +342,9 @@
   "android-stack-view": {
     "demonstrates": "Adapter-backed stack with swipes, selection, click and manual previous/next.",
     "remaining": "Android slider transforms, velocity, remote adapters, lifecycle and device parity."
+  },
+  "treemap": {
+    "demonstrates": "A disk's folders by size, with opening, going back, arrow keys and free space that can't be chosen.",
+    "remaining": "Nested levels in one map, animated changes of level, and a comparison with other toolkits."
   }
 }

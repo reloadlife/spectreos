@@ -110,6 +110,7 @@ Each component's own document includes pinned source and local download links. D
 | [Tooltip](components/tooltip.md) | Material Components for Android, Compose Material 3, Angular Material, Flutter material_ui |
 | [Top app bar](components/top-app-bar.md) | Material Components for Android, Compose Material 3, Angular Material, Flutter material_ui |
 | [Tree](components/tree.md) | Angular Material |
+| [Treemap](components/treemap.md) | No exact source selected; published algorithm only |
 | [Typography / text](components/typography-text.md) | Material Components for Android, Compose Material 3, Flutter material_ui |
 | [Virtualized grid](components/virtualized-grid.md) | No exact source selected; guidelines only |
 | [Virtualized list](components/virtualized-list.md) | Flutter material_ui (related building blocks) |

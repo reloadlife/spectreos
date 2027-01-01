@@ -47,7 +47,34 @@ cargo run --release --features desktop --example components
 - **Linux:** opens on Wayland when there is a Wayland session, and on X11 otherwise. Both need EGL with OpenGL ES 3.0. X11 also needs `libX11`, `libXcursor`, `libXi` and `libxkbcommon-x11` at run time.
 - **Windows:** draws with the graphics driver's OpenGL ES 3.0, or with its desktop OpenGL 4.3 or newer when it has no ES. To run where neither works, such as in a virtual machine without graphics, ship ANGLE's `libEGL.dll` and `libGLESv2.dll` beside the program: they draw through Direct3D, and are used first when both are there.
 - **Fonts:** Segoe UI, Georgia and Consolas on Windows; on Linux the usual font folders, including `~/.local/share/fonts`. Emoji from Segoe UI Emoji show in the text's color for now.
+- **Light and dark:** [`use_color_scheme`](docs/components/theme-tokens.md#light-and-dark) follows the system, and the title bar fits.
+- **Files and folders:** [`file_dialog`](docs/components/file-chooser-integration.md#in-native-windows) shows the system's own dialog.
 - **Resources:** an untouched window does not draw. Animations draw no more often than the display can show, even where the driver would allow more, and stop while the window is minimized.
+
+The `desktop_basics` example shows these together with a [map of what fills a folder](docs/components/treemap.md), measured on another thread:
+
+```sh
+cargo run --release --features desktop --example desktop_basics -- ~/Downloads
+```
+
+## Work on other threads
+
+`Frame::background` runs work on a thread and returns where its messages arrive. Each one wakes the window, so the app neither blocks nor polls:
+
+```rust
+if frame.button(1, "Measure").clicked {
+    self.measuring = Some(frame.background(|report| {
+        for (count, file) in files().enumerate() {
+            if report.is_cancelled() { return; }
+            measure(file);
+            report.update(count); // Takes the place of an update that wasn't shown yet.
+        }
+    }));
+}
+while let Some(count) = self.measuring.as_ref().and_then(|work| work.take()) { self.count = count; }
+```
+
+Use `send` for messages that must all arrive, such as results. Dropping the `Background` cancels the work, and work that panics is simply finished. A hidden window doesn't draw; the messages wait. Code with threads of its own can use `Background::pair` or `Frame::waker`. This works in every native window, with both features.
 
 ## Project Layout & Development Guide
 
@@ -113,7 +140,7 @@ python3 tools/test-bhoo-wayland.py
 
 It starts isolated Weston sessions at 1× and 2× scale and checks launcher/gallery framebuffer pixels, disabled fill, text and clipping, including the gallery with reduced motion. It uses Mesa software rendering for repeatability; it is not a hardware performance benchmark.
 
-For the `desktop` feature, run this on Linux with Xvfb, xdotool and xclip installed, or on Windows:
+For the `desktop` feature, run this on Linux with Xvfb, xdotool, xclip, dbus-daemon, python3-dbus and python3-gi installed, or on Windows:
 
 ```sh
 python3 tools/test-bhoo-desktop.py

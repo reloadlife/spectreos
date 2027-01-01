@@ -142,3 +142,4 @@ android-constraint-layout
 circular-reveal
 reorderable-grid
 dialog-container-transform
+treemap
