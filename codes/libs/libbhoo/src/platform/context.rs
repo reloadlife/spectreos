@@ -134,6 +134,8 @@ fn open_with(
             continue;
         }
         keep_colors_as_given(&gl);
+        #[cfg(windows)]
+        skip_geometry_shaders(&gl, &display);
         return Ok(Opened {
             gl,
             surface,
@@ -191,6 +193,29 @@ fn keep_colors_as_given(gl: &glow::Context) {
     {
         // SAFETY: the extension that defines this switch was just checked.
         unsafe { gl.disable(glow::FRAMEBUFFER_SRGB) };
+    }
+}
+
+/// Direct3D takes `flat` shader values from a triangle's first corner, and OpenGL from its last.
+/// To make up for it, ANGLE runs a geometry shader for every draw. The renderer gives all corners
+/// of a triangle the same `flat` values, so the first corner will do and that work can go.
+#[cfg(windows)]
+fn skip_geometry_shaders(gl: &glow::Context, display: &glutin::display::Display) {
+    const FIRST_VERTEX_CONVENTION: u32 = 0x8E4D;
+    if !gl
+        .supported_extensions()
+        .contains("GL_ANGLE_provoking_vertex")
+    {
+        return;
+    }
+    let function = display.get_proc_address(c"glProvokingVertexANGLE");
+    if !function.is_null() {
+        // SAFETY: the context is current, and the extension that defines this function, with this
+        // signature, was just checked.
+        unsafe {
+            let provoking_vertex: unsafe extern "system" fn(u32) = std::mem::transmute(function);
+            provoking_vertex(FIRST_VERTEX_CONVENTION);
+        }
     }
 }
 
