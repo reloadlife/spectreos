@@ -136,6 +136,9 @@ class WindowsShell:
     PLACE = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
     NAME = "AppsUseLightTheme"
     TITLE = "What fills this folder?"
+    # The dialog's controls, and what to tell them.
+    NAME_FIELD, OK, CANCEL = ("Edit", 1152, 1148), 1, 2
+    SET_TEXT, GET_TEXT, CLICK = 0x0C, 0x0D, 0xF5
 
     def __init__(self):
         import winreg
@@ -160,21 +163,57 @@ class WindowsShell:
         self.set_light(0 if dark else 1)
 
     def dialog(self, number):
-        self.user = WindowsUser({}, self.TITLE)
-        time.sleep(1)
+        self.window = WindowsUser({}, self.TITLE).window
+        wait_for(lambda: self.part(*self.NAME_FIELD) and self.part("Button", self.OK),
+                 "the dialog's name field and buttons", self.describe)
+
+    def parts(self):
+        """Each visible control of the dialog: its handle, kind and number."""
+        from ctypes import wintypes
+        user, found = ctypes.windll.user32, []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def add(window, _):
+            kind = ctypes.create_unicode_buffer(64)
+            user.GetClassNameW(wintypes.HWND(window), kind, 64)
+            if user.IsWindowVisible(wintypes.HWND(window)):
+                found.append((window, kind.value, user.GetDlgCtrlID(wintypes.HWND(window))))
+            return True
+
+        user.EnumChildWindows(wintypes.HWND(self.window), add, 0)
+        return found
+
+    def part(self, kind, *numbers):
+        return next((window for window, its_kind, number in self.parts()
+                     if its_kind == kind and number in numbers), None)
+
+    def tell(self, window, message, number=0, text=None):
+        from ctypes import wintypes
+        ctypes.windll.user32.SendMessageTimeoutW(
+            wintypes.HWND(window), message, wintypes.WPARAM(number), text, 2, 5000, None)
+
+    def describe(self):
+        user = ctypes.windll.user32
+        lines = []
+        for window, kind, number in self.parts():
+            text = ctypes.create_unicode_buffer(200)
+            self.tell(window, self.GET_TEXT, 200, text)
+            lines.append(f"{kind} {number} {text.value!r}")
+        front = ctypes.create_unicode_buffer(200)
+        user.GetWindowTextW(user.GetForegroundWindow(), front, 200)
+        return f"In front: {front.value!r}. The dialog has:\n" + "\n".join(lines)
 
     def gone(self):
-        wait_for(lambda: not ctypes.windll.user32.FindWindowW(None, self.TITLE), "the dialog to go")
+        wait_for(lambda: not ctypes.windll.user32.FindWindowW(None, self.TITLE), "the dialog to go",
+                 self.describe)
 
     def choose(self, path):
-        self.user.copy(str(path))
-        self.user.press("ctrl", "v")
-        time.sleep(0.3)
-        self.user.press("Return")
+        self.tell(self.part(*self.NAME_FIELD), self.SET_TEXT, text=ctypes.c_wchar_p(str(path)))
+        self.tell(self.part("Button", self.OK), self.CLICK)
         self.gone()
 
     def cancel(self):
-        self.user.press("Escape")
+        self.tell(self.part("Button", self.CANCEL), self.CLICK)
         self.gone()
 
     def close(self):
@@ -343,14 +382,14 @@ class WindowsUser:
                 raise ctypes.WinError()
 
 
-def wait_for(ready, what, seconds=10):
-    """The first true answer. Fails when there is none in time."""
+def wait_for(ready, what, describe=lambda: "", seconds=10):
+    """The first true answer. Fails when there is none in time, and says what there is instead."""
     end = time.monotonic() + seconds
     while True:
         answer = ready()
         if answer:
             return answer
-        assert time.monotonic() < end, f"Waited {seconds} seconds for {what}"
+        assert time.monotonic() < end, f"Waited {seconds} seconds for {what}. {describe()}"
         time.sleep(0.05)
 
 
@@ -470,7 +509,8 @@ def main():
                 shutil.copy2(Path(angle) / name, folder / name)
     with (display() as server, tempfile.TemporaryDirectory(prefix="bhoo-desktop-") as directory,
           contextlib.ExitStack() as running):
-        folder = Path(directory)
+        # Windows can give a short name here, and its dialogs answer with the full one.
+        folder = Path(directory).resolve()
         capture = folder / "frame.ppm"
         system = running.enter_context(desktop(folder))
         env = dict(os.environ, **server, **system.env)
