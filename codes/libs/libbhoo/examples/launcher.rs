@@ -2,6 +2,8 @@ use bhoo::window::{self, FrameAction, WindowOptions};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let smoke_test = std::env::args().any(|arg| arg == "--smoke-test");
+    // Keep drawing, to check that nothing draws more often than the display can show.
+    let endless = std::env::var_os("BHOO_ENDLESS").is_some();
     let mut clicks = 0;
     let mut frames = 0;
     let options = WindowOptions {
@@ -13,14 +15,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     window::run(options, move |frame| {
         frames += 1;
         frame.label("Bhoo / SpectreOS");
-        frame.label("Wayland + OpenGL ES 3");
+        frame.label(if cfg!(feature = "desktop") {
+            "Desktop window"
+        } else {
+            "Wayland + OpenGL ES 3"
+        });
         if frame.button(1, "Say bhoo!").clicked {
             clicks += 1;
         }
         frame.label(format!("Ghosts summoned: {clicks}"));
         if frame.button(2, "Close window").clicked || (smoke_test && frames >= 4) {
             FrameAction::Exit
-        } else if smoke_test {
+        } else if smoke_test || endless {
             FrameAction::Redraw
         } else {
             FrameAction::Wait

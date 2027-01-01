@@ -29,12 +29,15 @@ codes/libs/libbhoo/
 │   │
 │   ├── platform/               ← OS windowing and GPU renderer backends
 │   │   ├── mod.rs
-│   │   ├── window.rs           ← Wayland windowing runner (feature = "wayland")
+│   │   ├── window.rs           ← Native window runner: events, input, frames (feature = "wayland")
+│   │   ├── context.rs          ← Opens the window with its OpenGL context, per system
+│   │   ├── pacing.rs           ← Keeps frames to the display's rate on X11 and Windows
 │   │   └── gles/               ← OpenGL ES 3.0 renderer (feature = "wayland")
 │   │       ├── mod.rs          ← Renderer lifecycle, FBO layers, vertex flush, capture
 │   │       ├── atlas.rs        ← Glyph and image texture atlas packing
 │   │       ├── commands.rs     ← DrawCommand execution loop
 │   │       ├── fonts.rs        ← System font discovery, weight/italic selection, TextMetrics
+│   │       ├── system_fonts.rs ← Font folders of desktop systems, Windows font names
 │   │       ├── geometry.rs     ← Affine2D transforms and quad/shape/polyline mesh builders
 │   │       └── shaders.rs      ← GLSL ES 3.00 vertex & fragment shaders
 │   │

@@ -7,6 +7,7 @@ pub(crate) mod fonts;
 mod geometry;
 mod pipeline;
 mod shaders;
+mod system_fonts;
 mod timers;
 
 pub(crate) use background::BackgroundMode;
@@ -363,7 +364,7 @@ impl Renderer {
             gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, None);
             gl.use_program(None);
             let gpu_timers = timers::GpuTimers::new(&gl);
-            eprintln!("Bhoo: Wayland / {gl_version} / {gl_renderer}");
+            eprintln!("Bhoo: {gl_version} / {gl_renderer}");
             Ok(Self {
                 gl,
                 uber_prog: initial.uber,

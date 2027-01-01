@@ -1,26 +1,24 @@
-//! Native Linux window runner: Wayland only, EGL and OpenGL ES 3.0.
+//! Native window runner. The `wayland` feature opens windows on Wayland only, as SpectreOS does.
+//! The `desktop` feature adds X11 and Windows. See `context.rs` for OpenGL and `pacing.rs` for
+//! frame timing.
 pub use crate::platform::gles::BackgroundOptions;
 use crate::{
     DrawCommand, Frame, Input, Key as UiKey, KeyInput, MotionPreference, PointerKind, Rect, Ui,
     platform::{
+        context::{self, Opened, nonzero},
         gles::{BackgroundMode, Renderer},
+        pacing::{Pace, Pacer},
         profile::{EnvOverrides, FrameSample, InputScript, Profiler, ScriptAction},
     },
 };
 use glutin::{
-    config::{Api, ConfigTemplateBuilder},
-    context::{ContextApi, ContextAttributesBuilder, PossiblyCurrentContext, Version},
-    display::GetGlDisplay,
+    context::PossiblyCurrentContext,
     prelude::*,
-    surface::{Surface, SurfaceAttributesBuilder, SwapInterval, WindowSurface},
+    surface::{Surface, SwapInterval, WindowSurface},
 };
-use glutin_winit::DisplayBuilder;
-use raw_window_handle::HasWindowHandle;
 use std::{
     collections::VecDeque,
     error::Error,
-    ffi::CString,
-    num::NonZeroU32,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -30,24 +28,34 @@ use winit::{
     event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{Key, NamedKey},
-    platform::wayland::{EventLoopBuilderExtWayland, WindowAttributesExtWayland},
-    window::{ImePurpose, Window, WindowId},
+    window::{ImePurpose, Window, WindowAttributes, WindowId},
 };
+
+#[cfg(not(any(target_os = "linux", feature = "desktop")))]
+compile_error!("The `wayland` feature alone is for Linux. Use `desktop` for other systems.");
+
+/// Whether the system has SpectreOS session settings, whose fonts an open window follows.
+const SESSION_SETTINGS: bool = cfg!(target_os = "linux");
+/// How often an open window looks for changed session fonts.
+const SESSION_CHECK: Duration = Duration::from_secs(1);
+/// How often a window that is drawing looks at which display it is on.
+const DISPLAY_CHECK: Duration = Duration::from_secs(1);
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 pub struct WindowOptions {
     pub title: String,
-    /// Optional Wayland `app_id` (e.g. `"org.spectreos.Settings"`). Defaults to `"org.spectreos.bhoo"`.
+    /// Optional application ID (e.g. `"org.spectreos.Settings"`): the Wayland `app_id`, the X11
+    /// window class, or the Windows window class. Defaults to `"org.spectreos.bhoo"`.
     pub app_id: Option<String>,
     /// Initial content size in logical pixels.
     pub size: [u32; 2],
     /// Whether the window should request client/server window decorations (titlebar/borders).
     /// Set `false` for mobile/fullscreen Wayland apps inside Wisp.
     pub decorations: bool,
-    /// Opt in to Wayland text input in password mode for a dedicated prompt window.
+    /// Opt in to text input in password mode for a dedicated prompt window (Wayland).
     pub password_ime: bool,
-    /// TTF/OTF path. Otherwise tries BHOO_FONT, then common Linux/NixOS font paths.
+    /// TTF/OTF path. Otherwise tries BHOO_FONT, then the system's common font folders.
     pub font: Option<PathBuf>,
     /// Optional PPM capture of the frame presented with FrameAction::Exit.
     pub capture: Option<PathBuf>,
@@ -87,8 +95,9 @@ pub enum FrameAction {
     Exit,
 }
 
-/// Runs on the main thread. Requires a Wayland compositor and EGL/GLES 3.0.
-/// Desktop OpenGL and X11 are deliberately not used as fallback paths.
+/// Runs on the main thread. On Linux this requires EGL with OpenGL ES 3.0, and a Wayland
+/// compositor unless the `desktop` feature is on: that one also opens on X11 when there is no
+/// Wayland session, and on Windows.
 /// Escape dismisses active transient UI/capture before closing the window.
 /// Widgets support keyboard focus/activation and primary touch input.
 pub fn run(options: WindowOptions, build: impl FnMut(&mut Frame<'_>) -> FrameAction) -> Result<()> {
@@ -115,7 +124,7 @@ pub fn run_with_background(
     if options.size.contains(&0) {
         return Err("Window dimensions must be nonzero".into());
     }
-    let event_loop = EventLoop::builder().with_wayland().build()?;
+    let event_loop = event_loop()?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let motion = overrides.apply_motion(options.motion);
     let ripple_style = options.ripple_style;
@@ -142,6 +151,8 @@ pub fn run_with_background(
         block_close: false,
         started: Instant::now(),
         next_font_check: Instant::now(),
+        pacer: Pacer::new(Pace::Compositor),
+        next_display_check: Instant::now(),
         shift: false,
         shortcut_modifier: false,
         occluded: false,
@@ -177,14 +188,54 @@ pub fn run_with_background(
     }
 }
 
+fn event_loop() -> Result<EventLoop<()>> {
+    #[cfg(feature = "desktop")]
+    return Ok(EventLoop::new()?);
+    #[cfg(not(feature = "desktop"))]
+    {
+        use winit::platform::wayland::EventLoopBuilderExtWayland;
+        Ok(EventLoop::builder().with_wayland().build()?)
+    }
+}
+
+/// Whether the compositor tells this app when to draw, as Wayland ones do.
+fn compositor_paces(event_loop: &ActiveEventLoop) -> bool {
+    #[cfg(target_os = "linux")]
+    return winit::platform::wayland::ActiveEventLoopExtWayland::is_wayland(event_loop);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = event_loop;
+        false
+    }
+}
+
+fn with_app_id(attributes: WindowAttributes, app_id: &str, title: &str) -> WindowAttributes {
+    // The same name is the X11 window class.
+    #[cfg(target_os = "linux")]
+    return winit::platform::wayland::WindowAttributesExtWayland::with_name(
+        attributes, app_id, title,
+    );
+    #[cfg(windows)]
+    {
+        let _ = title;
+        winit::platform::windows::WindowAttributesExtWindows::with_class_name(attributes, app_id)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = (app_id, title);
+        attributes
+    }
+}
+
 // Drop order is intentional: renderer while context is current, then surface,
-// context, and finally the native window used by EGL.
+// context, and finally the native window they belong to.
 struct Graphics {
     renderer: Renderer,
     surface: Surface<WindowSurface>,
     surface_size: [u32; 2],
     context: PossiblyCurrentContext,
     window: Window,
+    pace: Pace,
 }
 
 impl Graphics {
@@ -199,51 +250,38 @@ impl Graphics {
         let app_id = options.app_id.as_deref().unwrap_or("org.spectreos.bhoo");
         let attributes = Window::default_attributes()
             .with_title(&options.title)
-            .with_name(app_id, &options.title)
             .with_decorations(options.decorations)
             .with_inner_size(LogicalSize::new(options.size[0], options.size[1]));
-        let template = ConfigTemplateBuilder::new()
-            .with_api(Api::GLES3)
-            .with_alpha_size(8)
-            .with_depth_size(0)
-            .with_stencil_size(0);
-        let (window, config) = DisplayBuilder::new()
-            .with_window_attributes(Some(attributes))
-            .build(event_loop, template, |configs| {
-                configs
-                    .min_by_key(|config| config.num_samples())
-                    .expect("EGL returned no GLES configs")
-            })?;
-        let window = window.ok_or("Wayland window creation returned no window")?;
-        let handle = window.window_handle()?.as_raw();
-        let display = config.display();
-        let attributes = ContextAttributesBuilder::new()
-            .with_context_api(ContextApi::Gles(Some(Version::new(3, 0))))
-            .build(Some(handle));
+        let attributes = with_app_id(attributes, app_id, &options.title);
+        // Windows can need several tries, and shows an empty white window until the first frame.
+        #[cfg(windows)]
+        let attributes = attributes.with_visible(false);
+        let Opened {
+            gl,
+            surface,
+            context,
+            window,
+        } = context::open(event_loop, &attributes)?;
         let size = window.inner_size();
-        let surface_attributes = SurfaceAttributesBuilder::<WindowSurface>::new().build(
-            handle,
-            nonzero(size.width),
-            nonzero(size.height),
-        );
-        // SAFETY: the Wayland window outlives its EGL surface and context.
-        let (surface, context) = unsafe {
-            let context = display.create_context(&config, &attributes)?;
-            let surface = display.create_window_surface(&config, &surface_attributes)?;
-            let context = context.make_current(&surface)?;
-            (surface, context)
-        };
-        // On Wayland, `window.pre_present_notify()` already paces redraws to
-        // `wl_surface.frame` callbacks. Keeping EGL swap interval = 1 adds a
-        // second synchronous wait inside `eglSwapBuffers` that blocks the event
-        // loop while the window is minimized, occluded, or on another workspace,
-        // starving `xdg_wm_base.ping` and causing the compositor to disconnect.
-        let _ = surface.set_swap_interval(&context, SwapInterval::DontWait);
-        // SAFETY: functions are loaded from the display of the current GLES context.
-        let gl = unsafe {
-            glow::Context::from_loader_function(|name| {
-                display.get_proc_address(&CString::new(name).expect("GL symbol contains NUL"))
-            })
+        let pace = if compositor_paces(event_loop) {
+            // On Wayland, `window.pre_present_notify()` already paces redraws to
+            // `wl_surface.frame` callbacks. Keeping EGL swap interval = 1 adds a
+            // second synchronous wait inside `eglSwapBuffers` that blocks the event
+            // loop while the window is minimized, occluded, or on another workspace,
+            // starving `xdg_wm_base.ping` and causing the compositor to disconnect.
+            let _ = surface.set_swap_interval(&context, SwapInterval::DontWait);
+            Pace::Compositor
+        } else {
+            // Nobody else holds frames back here. An X11 server can accept the wait and never
+            // do it, so there frames are also spaced by time.
+            let waits = surface
+                .set_swap_interval(&context, SwapInterval::Wait(nonzero(1)))
+                .is_ok();
+            if waits && cfg!(windows) {
+                Pace::Swap
+            } else {
+                Pace::Timer
+            }
         };
         let mut renderer = Renderer::new(gl, &font)?;
         renderer.set_background_mode(bg_mode);
@@ -259,12 +297,21 @@ impl Graphics {
             surface_size: [size.width.max(1), size.height.max(1)],
             context,
             window,
+            pace,
         })
     }
 }
 
-fn nonzero(value: u32) -> NonZeroU32 {
-    NonZeroU32::new(value.max(1)).unwrap()
+/// Ask for a frame now, or as soon as the display can show another one.
+fn request_frame(pacer: &mut Pacer, window: &Window) {
+    if pacer.may_draw(Instant::now()) {
+        window.request_redraw();
+    }
+}
+
+/// How often the window's display shows a new frame, if the system says.
+fn refresh_rate(window: &Window) -> Option<u32> {
+    window.current_monitor()?.refresh_rate_millihertz()
 }
 
 fn resolve_font(explicit: Option<&PathBuf>) -> Result<PathBuf> {
@@ -282,6 +329,10 @@ fn resolve_font(explicit: Option<&PathBuf>) -> Result<PathBuf> {
 struct PendingInput {
     kind: PointerKind,
     touch: Option<u64>,
+    /// The mouse button is down, and the system keeps sending this window its movements.
+    held: bool,
+    /// The pointer went outside the window while the button was down.
+    outside: bool,
     pointer: Option<[f32; 2]>,
     events: VecDeque<Input>,
     event_times_ns: VecDeque<Option<u64>>,
@@ -358,8 +409,27 @@ impl PendingInput {
     fn next(&mut self) -> Input {
         self.next_with_time().0
     }
+    fn mouse_button(&mut self, pressed: bool, time_ns: Option<u64>) {
+        self.push_at(pressed, !pressed, false, time_ns);
+        self.held = pressed;
+        if !pressed && std::mem::take(&mut self.outside) {
+            self.pointer = None;
+            self.push_at(false, false, false, time_ns);
+        }
+    }
+    /// X11 and Windows report the pointer leaving even in the middle of a drag, which must go on.
+    /// Wayland waits until the button is up.
+    fn mouse_left(&mut self) {
+        if self.held {
+            self.outside = true;
+        } else {
+            self.cancel();
+        }
+    }
     fn cancel(&mut self) {
         self.touch = None;
+        self.held = false;
+        self.outside = false;
         self.events.clear();
         self.event_times_ns.clear();
         self.pointer = None;
@@ -392,6 +462,8 @@ struct App<F> {
     block_close: bool,
     started: Instant,
     next_font_check: Instant,
+    pacer: Pacer,
+    next_display_check: Instant,
     shift: bool,
     shortcut_modifier: bool,
     occluded: bool,
@@ -413,6 +485,14 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> App<F> {
             .then(|| self.started.elapsed().as_nanos() as u64)
     }
 
+    /// Stop drawing until the window can be seen again.
+    fn hide(&mut self) {
+        self.occluded = true;
+        self.pacer.cancel();
+        self.ui.pause_animations();
+        self.input.cancel();
+    }
+
     fn draw(&mut self) -> Result<()> {
         if self.occluded {
             return Ok(());
@@ -423,6 +503,18 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> App<F> {
         let size = graphics.window.inner_size();
         if size.width == 0 || size.height == 0 {
             return Ok(());
+        }
+        let now = Instant::now();
+        self.pacer.frame_started(now);
+        if graphics.pace != Pace::Compositor && now >= self.next_display_check {
+            self.next_display_check = now + DISPLAY_CHECK;
+            self.pacer.set_refresh_rate(refresh_rate(&graphics.window));
+            // X11 says nothing when a window is minimized, and an animation would go on unseen.
+            // It does report the window as visible again afterwards.
+            if cfg!(target_os = "linux") && graphics.window.is_minimized() == Some(true) {
+                self.hide();
+                return Ok(());
+            }
         }
         if graphics.surface_size != [size.width, size.height] {
             graphics.surface.resize(
@@ -574,7 +666,7 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> App<F> {
         }
         if action == FrameAction::Redraw || self.ui.needs_redraw() || !self.input.events.is_empty()
         {
-            graphics.window.request_redraw();
+            request_frame(&mut self.pacer, &graphics.window);
         }
         Ok(())
     }
@@ -601,11 +693,14 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                         self.started.elapsed().as_nanos() as u64,
                     );
                 }
+                self.pacer = Pacer::new(graphics.pace);
                 self.ui.text_metrics = graphics.renderer.text_metrics();
                 self.ui.text_metrics.system_font = crate::SystemFont::load_session();
                 if self.options.password_ime {
                     graphics.window.set_ime_purpose(ImePurpose::Password);
                 }
+                #[cfg(windows)]
+                graphics.window.set_visible(true);
                 graphics.window.request_redraw();
                 self.graphics = Some(graphics);
             }
@@ -699,11 +794,11 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
             if needs_script_redraw
                 && let Some(graphics) = &self.graphics
             {
-                graphics.window.request_redraw();
+                request_frame(&mut self.pacer, &graphics.window);
             }
         }
-        if now >= self.next_font_check {
-            self.next_font_check = now + Duration::from_secs(1);
+        if SESSION_SETTINGS && now >= self.next_font_check {
+            self.next_font_check = now + SESSION_CHECK;
             let fc_start = self.profiler.is_some().then(Instant::now);
             let font = crate::SystemFont::load_session();
             let emoji_font = crate::load_session_emoji_font();
@@ -720,11 +815,22 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                     font_changed = true;
                 }
                 if font_changed {
-                    graphics.window.request_redraw();
+                    request_frame(&mut self.pacer, &graphics.window);
                 }
             }
         }
-        let mut next = self.next_font_check;
+        let mut next = SESSION_SETTINGS.then_some(self.next_font_check);
+        let mut wake_at = |when: Instant| next = Some(next.map_or(when, |next| next.min(when)));
+        if let Some(when) = self.pacer.due() {
+            if now >= when {
+                if let Some(graphics) = &self.graphics {
+                    self.pacer.cancel();
+                    graphics.window.request_redraw();
+                }
+            } else {
+                wake_at(when);
+            }
+        }
         if let Some(deadline) = self.ui.next_wakeup() {
             let dur = Duration::from_secs_f64(deadline.max(0.0));
             let when = self.started + dur;
@@ -736,19 +842,19 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                     self.pending_wake_fired_ns = Some(now_ns);
                 }
                 if let Some(graphics) = &self.graphics {
-                    graphics.window.request_redraw();
+                    request_frame(&mut self.pacer, &graphics.window);
                 }
             } else {
-                next = next.min(when);
+                wake_at(when);
             }
         }
         if let Some(script_ns) = self.script.as_ref().and_then(InputScript::next_deadline_ns) {
-            next = next.min(self.started + Duration::from_nanos(script_ns));
+            wake_at(self.started + Duration::from_nanos(script_ns));
         }
         if let Some(dur) = self.profiler.as_ref().and_then(Profiler::duration_deadline) {
-            next = next.min(self.started + dur);
+            wake_at(self.started + dur);
         }
-        event_loop.set_control_flow(ControlFlow::WaitUntil(next));
+        event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
@@ -809,7 +915,7 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                             },
                             event_now_ns,
                         );
-                        graphics.window.request_redraw();
+                        request_frame(&mut self.pacer, &graphics.window);
                     }
                 }
             }
@@ -828,7 +934,7 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                         event_now_ns,
                     );
                 }
-                graphics.window.request_redraw();
+                request_frame(&mut self.pacer, &graphics.window);
             }
             WindowEvent::ModifiersChanged(modifiers) => {
                 let state = modifiers.state();
@@ -852,10 +958,15 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                     },
                     event_now_ns,
                 );
-                graphics.window.request_redraw();
+                request_frame(&mut self.pacer, &graphics.window);
             }
             WindowEvent::Resized(size) => {
-                if size.width > 0 && size.height > 0 {
+                if size.width == 0 || size.height == 0 {
+                    // Windows makes a minimized window this small, and gives it its size back
+                    // afterwards.
+                    self.hide();
+                } else {
+                    self.occluded = false;
                     if let Some(ns) = event_now_ns {
                         self.pending_resize_ns.get_or_insert(ns);
                     }
@@ -875,16 +986,15 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                     self.pending_resize_ns.get_or_insert(ns);
                 }
                 self.input.cancel();
-                graphics.window.request_redraw();
+                request_frame(&mut self.pacer, &graphics.window);
             }
             WindowEvent::Occluded(occluded) => {
-                self.occluded = occluded;
                 if occluded {
-                    self.ui.pause_animations();
-                    self.input.cancel();
+                    self.hide();
                     event_loop.set_control_flow(ControlFlow::Wait);
                 } else {
-                    graphics.window.request_redraw();
+                    self.occluded = false;
+                    request_frame(&mut self.pacer, &graphics.window);
                 }
             }
             WindowEvent::Touch(touch) => {
@@ -911,7 +1021,7 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                             self.input.touch = None;
                         }
                     }
-                    graphics.window.request_redraw();
+                    request_frame(&mut self.pacer, &graphics.window);
                 }
             }
             WindowEvent::CursorMoved { position, .. } if self.input.touch.is_none() => {
@@ -919,7 +1029,7 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                 let p = position.to_logical::<f32>(graphics.window.scale_factor());
                 self.input.pointer = Some([p.x, p.y]);
                 self.input.push_at(false, false, false, event_now_ns);
-                graphics.window.request_redraw();
+                request_frame(&mut self.pacer, &graphics.window);
             }
             WindowEvent::Focused(false) => {
                 if self.ime_field.take().is_some() {
@@ -930,11 +1040,12 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                     input.blurred = true;
                 }
                 self.shift = false;
-                graphics.window.request_redraw();
+                request_frame(&mut self.pacer, &graphics.window);
             }
+            WindowEvent::CursorEntered { .. } => self.input.outside = false,
             WindowEvent::CursorLeft { .. } if self.input.touch.is_none() => {
-                self.input.cancel();
-                graphics.window.request_redraw();
+                self.input.mouse_left();
+                request_frame(&mut self.pacer, &graphics.window);
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
@@ -954,7 +1065,7 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                     },
                     event_now_ns,
                 );
-                graphics.window.request_redraw();
+                request_frame(&mut self.pacer, &graphics.window);
             }
             WindowEvent::MouseInput {
                 state,
@@ -962,13 +1073,9 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                 ..
             } if self.input.touch.is_none() => {
                 self.input.kind = PointerKind::Mouse;
-                self.input.push_at(
-                    state == ElementState::Pressed,
-                    state == ElementState::Released,
-                    false,
-                    event_now_ns,
-                );
-                graphics.window.request_redraw();
+                self.input
+                    .mouse_button(state == ElementState::Pressed, event_now_ns);
+                request_frame(&mut self.pacer, &graphics.window);
             }
             WindowEvent::RedrawRequested => {
                 if let Err(error) = self.draw() {
@@ -1019,6 +1126,46 @@ mod tests {
         input.cancel();
         assert!(input.next().cancelled);
         assert!(input.events.is_empty());
+    }
+    #[test]
+    fn a_drag_goes_on_outside_the_window_and_ends_there() {
+        let mut input = PendingInput {
+            pointer: Some([10.0, 10.0]),
+            ..Default::default()
+        };
+        input.mouse_button(true, None);
+        input.mouse_left();
+        input.pointer = Some([-50.0, 10.0]);
+        input.push(false, false, false);
+        input.mouse_button(false, None);
+        assert!(input.next().pressed);
+        let moved = input.next();
+        assert!(!moved.cancelled && moved.pointer == Some([-50.0, 10.0]));
+        assert!(input.next().released);
+        assert_eq!(input.next().pointer, None, "nothing stays hovered");
+        assert!(input.events.is_empty());
+    }
+    #[test]
+    fn a_drag_that_comes_back_keeps_its_pointer() {
+        let mut input = PendingInput {
+            pointer: Some([10.0, 10.0]),
+            ..Default::default()
+        };
+        input.mouse_button(true, None);
+        input.mouse_left();
+        input.outside = false;
+        input.mouse_button(false, None);
+        assert_eq!(input.pointer, Some([10.0, 10.0]));
+    }
+    #[test]
+    fn leaving_with_no_button_down_cancels_as_before() {
+        let mut input = PendingInput {
+            pointer: Some([10.0, 10.0]),
+            ..Default::default()
+        };
+        input.mouse_left();
+        assert!(input.next().cancelled);
+        assert_eq!(input.pointer, None);
     }
     #[test]
     fn pointer_motion_coalesces() {

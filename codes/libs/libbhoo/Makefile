@@ -8,7 +8,7 @@ EXTRA_ARGS ?=
 .DEFAULT_GOAL := help
 
 .PHONY: help build build-wayland build-release check clippy fmt fmt-check \
-	test test-unit test-core test-material test-android test-alloc test-wayland \
+	test test-unit test-core test-material test-android test-alloc test-wayland test-desktop \
 	run-launcher run-components \
 	web web-full serve \
 	webxdc webxdc-gallery webxdc-launcher webxdc-contacts webxdc-gmail webxdc-android webxdc-app-tests \
@@ -64,6 +64,9 @@ test-alloc: ## Run standalone heap-allocation test (tests/allocations)
 
 test-wayland: ## Run headless Weston/GLES pixel test suite
 	python3 $(ROOT)/tools/test-bhoo-wayland.py
+
+test-desktop: ## Run the X11 (Xvfb) or Windows pixel, frame rate and idle test
+	python3 $(ROOT)/tools/test-bhoo-desktop.py
 
 # --- Native Wayland examples ---
 

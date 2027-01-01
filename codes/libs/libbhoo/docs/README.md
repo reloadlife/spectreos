@@ -129,7 +129,7 @@ Keep interaction tests for capture, cancellation, focus, and widget removal. Add
 
 ## Initial window validation
 
-Unit tests cover interaction, input edge ordering, cancellation, motion coalescing, layout, and glyph clipping. The headless Weston test at `tools/test-bhoo-wayland.py` verifies framebuffer pixels at 1× and 2× scale through the actual Wayland/EGL/GLES path. These runs use Mesa software rendering and do not establish hardware GPU performance or input-to-display latency.
+Unit tests cover interaction, input edge ordering, cancellation, motion coalescing, layout, and glyph clipping. The headless Weston test at `tools/test-bhoo-wayland.py` verifies framebuffer pixels at 1× and 2× scale through the actual Wayland/EGL/GLES path, and `tools/test-bhoo-desktop.py` does the same on X11 and Windows. These runs use Mesa software rendering and do not establish hardware GPU performance or input-to-display latency.
 
 ## References
 
