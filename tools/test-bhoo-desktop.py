@@ -250,12 +250,32 @@ def cpu_seconds(process):
     if not WINDOWS:
         fields = Path(f"/proc/{process.pid}/stat").read_text().rsplit(")", 1)[1].split()
         return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+    import winreg
     from ctypes import wintypes
-    created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
-    if not ctypes.windll.kernel32.GetProcessTimes(
-            wintypes.HANDLE(int(process._handle)), *map(ctypes.byref, (created, exited, kernel, user))):
+    # Not GetProcessTimes: that counts whole clock ticks of 16 ms, for whoever runs when one comes.
+    # Short work, such as drawing a caret, is then nothing or several times what it was.
+    cycles = ctypes.c_uint64()
+    if not ctypes.windll.kernel32.QueryProcessCycleTime(
+            wintypes.HANDLE(int(process._handle)), ctypes.byref(cycles)):
         raise ctypes.WinError()
-    return sum((time.dwHighDateTime << 32) + time.dwLowDateTime for time in (kernel, user)) / 1e7
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                        r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as processor:
+        return cycles.value / (winreg.QueryValueEx(processor, "~MHz")[0] * 1e6)
+
+
+def check_meter():
+    """The limits below mean something only if a busy program isn't measured as an idle one."""
+    process = subprocess.Popen([sys.executable, "-c", "while True: pass"])
+    try:
+        time.sleep(0.5)
+        before, start = cpu_seconds(process), time.monotonic()
+        time.sleep(1)
+        share = (cpu_seconds(process) - before) / (time.monotonic() - start)
+    finally:
+        process.kill()
+        process.wait()
+    assert share > 0.4, f"A program that never rests was measured at {share:.1%} of a processor"
+    print(f"PASS: a program that never rests is measured at {share:.0%} of a processor")
 
 
 def check_idle(program, env):
@@ -556,6 +576,7 @@ def main():
                                env=scaled, check=True, timeout=60)
                 check_capture(capture, scale, example, backend)
         check_pace(programs["launcher"], env, folder)
+        check_meter()
         check_idle(programs["launcher"], env)
         check_editing(programs["text_edit"], env, folder, backend)
         check_desktop(programs["desktop_basics"], env, folder, system, backend)
