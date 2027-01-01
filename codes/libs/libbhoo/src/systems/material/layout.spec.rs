@@ -79,3 +79,25 @@ fn boxed_region_applies_padding_and_clips_children() {
             .any(|c| matches!(c, DrawCommand::PushClip(r) if r.x == 16.0 && r.y == 16.0))
     );
 }
+#[test]
+fn a_paragraph_needs_the_lines_it_draws() {
+    let mut ui = Ui::default();
+    let bounds = Rect { x: 0.0, y: 0.0, width: 320.0, height: 400.0 };
+    let text = "Installed software and system files. Use the tool that owns them to clean them.";
+    ui.frame(Input::default(), bounds, 0.0, |f| {
+        let style = TextStyle { size: 14.0, ..TextStyle::default() };
+        assert_eq!(f.paragraph_lines("Short", 320.0, style), 1);
+        let lines = f.paragraph_lines(text, 200.0, style);
+        assert!(lines > 1 && lines <= f.paragraph_lines(text, 100.0, style));
+    });
+    let commands = ui.frame(Input::default(), bounds, 0.0, |f| {
+        let style = TextStyle { size: 14.0, ..TextStyle::default() };
+        f.paragraph(Rect { width: 200.0, ..bounds }, text, Color(0, 0, 0, 255), style, 20.0);
+    });
+    let drawn = commands.iter().filter(|c| matches!(c, DrawCommand::Text { .. })).count();
+    let mut lines = 0;
+    ui.frame(Input::default(), bounds, 0.0, |f| {
+        lines = f.paragraph_lines(text, 200.0, TextStyle { size: 14.0, ..TextStyle::default() });
+    });
+    assert_eq!(drawn, lines);
+}

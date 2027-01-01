@@ -117,7 +117,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         file_icon: Image::line_icon(FILE).ok_or("The file icon is broken")?,
         report: arguments.iter().any(|argument| argument == "--report"),
     };
-    app.open(fs::canonicalize(folder.map_or(".", String::as_str))?);
+    // `canonicalize` gives Windows paths a form that other programs don't read.
+    app.open(std::path::absolute(folder.map_or(".", String::as_str))?);
     // An app has these in its program, with `include_bytes!`.
     let app_fonts = match std::env::var_os("BHOO_FONT") {
         Some(path) => Some(AppFonts {

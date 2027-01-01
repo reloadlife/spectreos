@@ -55,6 +55,15 @@ impl Frame<'_> {
     pub fn paint_rect(&mut self, bounds: Rect, radius: f32, color: Color) {
         self.rect(bounds, radius, color);
     }
+    /// A frame inside `bounds`, such as around what has the keyboard.
+    pub fn paint_outline(&mut self, bounds: Rect, radius: f32, width: f32, color: Color) {
+        self.commands.push(DrawCommand::Outline {
+            bounds,
+            radius,
+            width,
+            color,
+        });
+    }
     /// Draw a caller-owned RGBA image with centered cover/contain geometry.
     pub fn paint_image(&mut self, bounds: Rect, image: &Image, fit: ImageFit, radius: f32) -> bool {
         self.paint_tinted_image(bounds, image, fit, radius, Color(255, 255, 255, 255))

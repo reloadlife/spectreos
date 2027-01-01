@@ -33,7 +33,7 @@ if let Some(index) = map.clicked { open(index); }
 - **Keyboard:** the map is one stop with Tab. Arrow keys go to the closest tile in that direction, Home and End to the biggest and smallest, and Enter or Space clicks.
 - **Opening:** where a click only selects, use `opened`. A double click and Enter set it, together with `clicked`.
 - **Text:** a name that doesn't fit ends in an ellipsis. The second line is never cut, since half a number would be a wrong one. Tiles that are too small to read have none, so an app should show `pointed` somewhere.
-- **Color:** bigger tiles are stronger in the theme's primary color. `colors` sets a tile's own color and the color of its text. `front` gives a tile a darker front below its face, so that it looks like a block; it takes a quarter of the tile at most. Corners are as round as the theme's, and never rounder than 6.
+- **Color:** bigger tiles are stronger in the theme's primary color. `colors` sets a tile's own color and the color of its text. `front` gives a tile a darker front below its face, so that it looks like a block; it takes a quarter of the tile at most. Corners are as round as the theme's, and never rounder than 8.
 
 ## Motion and animation
 

@@ -92,6 +92,69 @@ fn number(tag: &str, name: &str) -> Option<f32> {
     value.is_finite().then_some(value)
 }
 
+/// The path with every command written out. The letter can be left out where it repeats, and zeno
+/// reads such arcs wrong. `None` for what isn't a path.
+fn written_out(path: &str) -> Option<String> {
+    use std::fmt::Write;
+    let mut text = String::new();
+    let mut rest = path.trim_start();
+    let mut command = ' ';
+    while let Some(first) = rest.chars().next() {
+        let repeats = !first.is_ascii_alphabetic();
+        if !repeats {
+            (command, rest) = (first, &rest[1..]);
+        }
+        let count = match command.to_ascii_lowercase() {
+            'z' if !repeats => 0,
+            'h' | 'v' => 1,
+            'm' | 'l' | 't' => 2,
+            's' | 'q' => 4,
+            'c' => 6,
+            'a' => 7,
+            _ => return None,
+        };
+        text.push(command);
+        for index in 0..count {
+            rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == ',');
+            let is_flag = count == 7 && (index == 3 || index == 4);
+            let length = if is_flag { 1 } else { number_length(rest) };
+            let number: f32 = rest.get(..length)?.parse().ok()?;
+            if !number.is_finite() {
+                return None;
+            }
+            let _ = write!(text, " {number}");
+            rest = &rest[length..];
+        }
+        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == ',');
+        // More points after the first are lines.
+        command = match command {
+            'm' => 'l',
+            'M' => 'L',
+            same => same,
+        };
+    }
+    Some(text)
+}
+
+/// How much of the start is one number: they often follow each other without a space.
+fn number_length(text: &str) -> usize {
+    let (mut dot, mut exponent, mut last) = (false, false, ' ');
+    for (index, c) in text.char_indices() {
+        let fits = match c {
+            '0'..='9' => true,
+            '-' | '+' => index == 0 || matches!(last, 'e' | 'E'),
+            '.' => !std::mem::replace(&mut dot, true) && !exponent,
+            'e' | 'E' => index > 0 && !std::mem::replace(&mut exponent, true),
+            _ => false,
+        };
+        if !fits {
+            return index;
+        }
+        last = c;
+    }
+    text.len()
+}
+
 /// The lines of one element. Elements that draw nothing add none.
 fn add(tag: &str, lines: &mut Vec<Line>) -> Option<()> {
     let name = tag.split(|c: char| !c.is_ascii_alphanumeric()).next()?;
@@ -124,9 +187,7 @@ fn add(tag: &str, lines: &mut Vec<Line>) -> Option<()> {
         }
         _ => return Some(()),
     };
-    if zeno::validate_svg(&path).is_err() {
-        return None;
-    }
+    let path = written_out(&path)?;
     let (mut start, mut at) = (Vector::ZERO, Vector::ZERO);
     let mut to = |from: &mut Vector, point: Vector| {
         lines.push([*from, point]);
@@ -214,6 +275,24 @@ mod tests {
     fn curves_go_where_they_should() {
         let icon = icon("<path d=\"M4 12C4 1.3 20 1.3 20 12Q12 28 4 12\" />").unwrap();
         assert!(covers(&icon, 12.0, 4.0) && covers(&icon, 12.0, 20.0));
+        assert!(!covers(&icon, 12.0, 12.0));
+    }
+
+    #[test]
+    fn letters_and_spaces_can_be_left_out() {
+        // Two arcs of a circle, as Lucide writes them, and the same with every letter.
+        let short = written_out("M3 12a9 9 0 0 1 9-9 9.75 9.75 0 016.74 2.74L21 8").unwrap();
+        let long = "M 3 12a 9 9 0 0 1 9 -9a 9.75 9.75 0 0 1 6.74 2.74L 21 8";
+        assert_eq!(short, long);
+        assert_eq!(
+            written_out("m1,2 3-.5.5e1.25z").unwrap(),
+            "m 1 2l 3 -0.5l 5 0.25z"
+        );
+        for broken in ["M1", "1 2", "M1 2z3", "M1 x", "k1 2", "a9 9 0 2"] {
+            assert_eq!(written_out(broken), None, "{broken}");
+        }
+        let icon = icon("<path d=\"M3 12a9 9 0 0 1 18 0 9 9 0 0 1-18 0\" />").unwrap();
+        assert!(covers(&icon, 12.0, 3.2) && covers(&icon, 12.0, 20.8));
         assert!(!covers(&icon, 12.0, 12.0));
     }
 
