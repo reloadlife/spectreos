@@ -1360,14 +1360,23 @@ impl Renderer {
                 color,
             );
         }
-        // Fade a one-physical-pixel fringe along the outer perimeter. This is
-        // clipped by mesh_quad just like the filled stroke, including at joins.
         let mut perimeter = [[0.0; 2]; 6];
         for i in 0..n {
             perimeter[i] = [points[i][0] + offsets[i][0], points[i][1] + offsets[i][1]];
             perimeter[2 * n - 1 - i] = [points[i][0] - offsets[i][0], points[i][1] - offsets[i][1]];
         }
-        let perimeter = &perimeter[..2 * n];
+        self.fringe(&perimeter[..2 * n], color);
+    }
+
+    /// A convex polygon with four corners, in either direction.
+    pub(super) fn filled_quad(&mut self, points: [[f32; 2]; 4], color: Color) {
+        self.mesh_quad(points.map(|[x, y]| [x, y, 1.0]), color);
+        self.fringe(&points, color);
+    }
+
+    /// Fade a one-physical-pixel fringe along the outer perimeter. This is
+    /// clipped by mesh_quad just like the fill, including at joins.
+    fn fringe(&mut self, perimeter: &[[f32; 2]], color: Color) {
         let mut area = 0.0f32;
         for i in 0..perimeter.len() {
             let a = perimeter[i];

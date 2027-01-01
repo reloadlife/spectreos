@@ -300,6 +300,19 @@ pub(super) fn hash_layer_commands(
                 hash_f32(&mut h, *width);
                 hash_color(&mut h, *color);
             }
+            DrawCommand::Quad { points, color } => {
+                20u8.hash(&mut h);
+                for p in points {
+                    if let Some([ox, oy]) = rel {
+                        hash_rel_f32(&mut h, p[0], ox);
+                        hash_rel_f32(&mut h, p[1], oy);
+                    } else {
+                        hash_f32(&mut h, p[0]);
+                        hash_f32(&mut h, p[1]);
+                    }
+                }
+                hash_color(&mut h, *color);
+            }
             DrawCommand::Arc {
                 bounds: r,
                 start,

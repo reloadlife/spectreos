@@ -85,3 +85,30 @@ fn surface_applies_tonal_tint_and_mask_rounded_corners_draws_four_arcs() {
     assert!(cmds.iter().any(|c| matches!(c, DrawCommand::Shadow { .. })));
     assert_eq!(cmds.iter().filter(|c| matches!(c, DrawCommand::Arc { .. })).count(), 4);
 }
+
+#[test]
+fn paint_quad_keeps_its_corners_and_follows_the_scale_and_opacity_around_it() {
+    let mut ui = Ui::default();
+    let bounds = Rect { x: 0.0, y: 0.0, width: 200.0, height: 200.0 };
+    let points = [[100.0, 80.0], [140.0, 100.0], [100.0, 120.0], [60.0, 100.0]];
+    let quads = |commands: &[DrawCommand]| -> Vec<([[f32; 2]; 4], Color)> {
+        commands
+            .iter()
+            .filter_map(|c| match c {
+                DrawCommand::Quad { points, color } => Some((*points, *color)),
+                _ => None,
+            })
+            .collect()
+    };
+    let plain = ui.frame(Input::default(), bounds, 0.0, |f| {
+        f.paint_quad(points, Color(10, 20, 30, 200));
+    });
+    assert_eq!(quads(&plain), [(points, Color(10, 20, 30, 200))]);
+    let changed = ui.frame(Input::default(), bounds, 0.0, |f| {
+        f.with_opacity(0.5, |f| {
+            f.with_scale([100.0; 2], 0.5, |f| f.paint_quad(points, Color(10, 20, 30, 200)));
+        });
+    });
+    let smaller = [[100.0, 90.0], [120.0, 100.0], [100.0, 110.0], [80.0, 100.0]];
+    assert_eq!(quads(&changed), [(smaller, Color(10, 20, 30, 100))]);
+}

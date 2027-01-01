@@ -1841,6 +1841,7 @@ impl Drop for Renderer {
 #[cfg(test)]
 mod tests {
     use super::atlas::{clip_glyph, mul_div_255};
+    use super::cache::hash_layer_commands;
     use super::fonts::text_glyph_params;
     use super::*;
     use crate::{FontFamily, TextStyle};
@@ -1962,6 +1963,19 @@ mod tests {
             1.0,
         );
         assert_eq!(clamped_lo, 8);
+    }
+
+    #[test]
+    fn a_kept_layer_knows_a_moved_quad_from_a_changed_one() {
+        let at = |x: f32, corner: f32| {
+            let bounds = Rect { x, y: 0.0, width: 40.0, height: 40.0 };
+            let points = [[x, 0.0], [x + 30.0, 5.0], [x + corner, 30.0], [x + 4.0, 20.0]];
+            let quad = DrawCommand::Quad { points, color: Color(200, 90, 40, 255) };
+            hash_layer_commands(&[quad], bounds, 1.0)
+        };
+        assert!(at(0.0, 20.0).is_some());
+        assert_eq!(at(0.0, 20.0), at(100.0, 20.0));
+        assert_ne!(at(0.0, 20.0), at(0.0, 21.0));
     }
 
     #[test]

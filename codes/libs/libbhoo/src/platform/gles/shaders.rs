@@ -729,7 +729,7 @@ void main() {
 "#;
 
 // ---------------------------------------------------------------------------
-// Ultra-compact 16-byte MeshVertex shader for tessellated Shape / Loading / Polyline
+// Ultra-compact 16-byte MeshVertex shader for tessellated Shape / Loading / Polyline / Quad
 // ---------------------------------------------------------------------------
 
 pub(super) const MESH_VERTEX: &str = r#"#version 300 es

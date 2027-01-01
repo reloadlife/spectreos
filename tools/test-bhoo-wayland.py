@@ -65,7 +65,15 @@ def check_capture(path, scale, example, backend="Wayland + GLES"):
         assert pixel(100, 60) != background, "Outlined top edge was not rendered"
         assert pixel(30, 88) != background, "Outlined left edge was not rendered"
         assert pixel(232, 88) == background, "Outline painted outside its bounds"
-        print(f"PASS: split outline, {backend}, scale {scale}, transparent interior and border pixels")
+        shape = (240, 220, 200)
+        for x, y in ((265, 22), (265, 30), (265, 38), (250, 30), (280, 30)):
+            assert pixel(x, y) == shape, f"The filled shape has a hole at {x}, {y}"
+        for x, y in ((250, 24), (280, 24), (250, 36), (280, 36), (265, 17), (241, 30)):
+            assert pixel(x, y) == background, f"The filled shape goes beyond its edges at {x}, {y}"
+        edge = [pixel(x, y) for x in range(244, 287) for y in range(18, 43)]
+        assert any(all(a + 8 < c < b - 8 for a, c, b in zip(background, color, shape)) for color in edge), \
+            "The filled shape has no soft edge"
+        print(f"PASS: split outline and a filled shape, {backend}, scale {scale}, interior, edge and border pixels")
         return
     assert pixel(0, 0) == BACKGROUND, "Background was not rendered"
     if example == "effects":

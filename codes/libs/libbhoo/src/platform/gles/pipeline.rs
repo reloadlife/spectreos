@@ -48,7 +48,7 @@ pub(super) struct QuadInstance {
     pub(super) _pad: f32,
 }
 
-/// 16-byte compact vertex for tessellated `Shape`, `Loading`, and `Polyline` triangle meshes.
+/// 16-byte compact vertex for tessellated `Shape`, `Loading`, `Polyline`, and `Quad` triangle meshes.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(super) struct MeshVertex {

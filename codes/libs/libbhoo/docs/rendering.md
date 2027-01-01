@@ -4,7 +4,7 @@ Status: initial renderer implemented in `codes/libs/libbhoo/src/platform/gles/mo
 
 ## Draw contract
 
-The core emits ordered `Clear`, `RoundedRect`, `Ellipse`, `Outline`, `Text`, `Shadow`, `Ripple`, `Loading`, `Shape`, `Image`, `Arc`, `Line`, `Polyline`, clip (`PushClip`/`PopClip`), scale/transform (`PushScaleY`/`PopScaleY`, `PushTransform`/`PopTransform`), and offscreen layer (`PushLayer`/`PopLayer`) commands in logical coordinates. The normal frame begins with one clear command. The renderer takes that background color and preserves primitive order when generating the triangle stream. Arbitrarily interleaving multiple clear operations is not a supported rendering contract.
+The core emits ordered `Clear`, `RoundedRect`, `Ellipse`, `Outline`, `Text`, `Shadow`, `Ripple`, `Loading`, `Shape`, `Image`, `Arc`, `Line`, `Polyline`, `Quad`, clip (`PushClip`/`PopClip`), scale/transform (`PushScaleY`/`PopScaleY`, `PushTransform`/`PopTransform`), and offscreen layer (`PushLayer`/`PopLayer`) commands in logical coordinates. The normal frame begins with one clear command. The renderer takes that background color and preserves primitive order when generating the triangle stream. Arbitrarily interleaving multiple clear operations is not a supported rendering contract.
 
 Each nonempty rectangle or visible glyph becomes two triangles, using four vertices and six shared-pattern 32-bit indices. One vertex contains fourteen `f32` values (56 bytes):
 

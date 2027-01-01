@@ -1312,7 +1312,8 @@ impl Frame<'_> {
                     | DrawCommand::Image { color, .. }
                     | DrawCommand::Arc { color, .. }
                     | DrawCommand::Line { color, .. }
-                    | DrawCommand::Polyline { color, .. } => {
+                    | DrawCommand::Polyline { color, .. }
+                    | DrawCommand::Quad { color, .. } => {
                         *color = color.opacity(if !angular && index == 0 {
                             alpha
                         } else {

@@ -522,6 +522,7 @@ def check_desktop(program, env, folder, system, backend):
     with reporting(program, env, folder, str(first)) as (process, shows):
         user = (WindowsUser if WINDOWS else X11User)(env, "Bhoo desktop")
         shows("scheme Dark")
+        shows("activated")
         shows("scanned 0 0")
         system.set_dark(False)
         shows("scheme Light")

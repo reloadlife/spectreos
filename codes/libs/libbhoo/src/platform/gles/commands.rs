@@ -998,6 +998,29 @@ impl Renderer {
                     self.select_mesh_batch(size, scale)?;
                     self.polyline(*points, *count, *width, *color);
                 }
+                DrawCommand::Quad { points, color } => {
+                    if color.3 == 0 {
+                        continue;
+                    }
+                    let [x0, y0] = points.iter().fold([f32::INFINITY; 2], |m, p| {
+                        [m[0].min(p[0]), m[1].min(p[1])]
+                    });
+                    let [x1, y1] = points.iter().fold([f32::NEG_INFINITY; 2], |m, p| {
+                        [m[0].max(p[0]), m[1].max(p[1])]
+                    });
+                    // Its soft edge is one physical pixel wide.
+                    let bounds = Rect {
+                        x: x0 - 1.0,
+                        y: y0 - 1.0,
+                        width: x1 - x0 + 2.0,
+                        height: y1 - y0 + 2.0,
+                    };
+                    if !self.is_rect_visible(bounds) {
+                        continue;
+                    }
+                    self.select_mesh_batch(size, scale)?;
+                    self.filled_quad(*points, *color);
+                }
                 DrawCommand::Arc {
                     bounds,
                     start,
