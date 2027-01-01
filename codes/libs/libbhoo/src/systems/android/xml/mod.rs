@@ -1200,7 +1200,7 @@ impl ListTextGeometry {
 fn list_text_signature(entries:&[String],width:f32,divider:f32,metrics:TextMetrics,template:Option<ListItemTemplate>,row_state:Option<&LayoutState>)->u64 {
     use std::hash::{Hash,Hasher};let mut hash=std::collections::hash_map::DefaultHasher::new();
     (entries.as_ptr() as usize).hash(&mut hash);entries.len().hash(&mut hash);width.to_bits().hash(&mut hash);divider.to_bits().hash(&mut hash);
-    for advance in metrics.normal.iter().chain(metrics.medium.iter()) {advance.to_bits().hash(&mut hash);}
+    for advance in metrics.normal.iter().chain(metrics.medium.iter()).chain(metrics.bold.iter().flatten()) {advance.to_bits().hash(&mut hash);}
     template.map(|t|(t.row as *const Node as usize,t.text_id)).hash(&mut hash);
     if let Some(state)=row_state {hash_adapter_environment(&mut hash,state);}
     hash.finish()

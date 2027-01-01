@@ -212,3 +212,16 @@ fn system_font_updates_shared_text_and_measurement() {
         assert_eq!(ui.text_metrics.system_font, SystemFont::Default);
     }
 }
+
+#[test]
+fn bold_text_is_measured_with_the_bold_face_where_there_is_one() {
+    let mut metrics = TextMetrics { medium: [0.6; 95], ..TextMetrics::default() };
+    let style = |weight| TextStyle { size: 10.0, weight, ..TextStyle::default() };
+    assert_eq!(metrics.width("disk", style(700)), metrics.width("disk", style(500)));
+    metrics.bold = Some([0.8; 95]);
+    let widths = [400, 500, 600, 900].map(|weight| metrics.width("disk", style(weight)).round());
+    assert_eq!(widths, [22.0, 24.0, 32.0, 32.0]);
+    let line = "see the disk";
+    assert_eq!(metrics.lines(line, 75.0, style(500), |_| {}), 1);
+    assert_eq!(metrics.lines(line, 75.0, style(600), |_| {}), 2);
+}

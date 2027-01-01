@@ -131,6 +131,8 @@ impl TextStyle {
 pub struct TextMetrics {
     pub normal: [f32; 95],
     pub medium: [f32; 95],
+    /// From weight 600, where the system font has a bold face. Otherwise it's `medium`.
+    pub bold: Option<[f32; 95]>,
     pub serif: [[f32; 95]; 2],
     pub monospace: [[f32; 95]; 2],
     /// Normalized password-mask bullet advance, by font family and weight.
@@ -145,6 +147,7 @@ impl Default for TextMetrics {
         Self {
             normal: [0.55; 95],
             medium: [0.55; 95],
+            bold: None,
             serif: [[0.55; 95]; 2],
             monospace: [[0.60; 95]; 2],
             bullet: [[0.35; 2], [0.35; 2], [0.60; 2]],
@@ -198,16 +201,20 @@ impl TextMetrics {
         }
     }
 
-    pub(crate) fn ascii_advances(&self, style: TextStyle) -> (&[f32; 95], f32) {
-        let style = self.resolve(style);
+    fn advances(&self, style: TextStyle) -> &[f32; 95] {
         let medium = style.weight >= 500;
-        let advances = match style.family {
+        match style.family {
             FontFamily::Serif => &self.serif[usize::from(medium)],
             FontFamily::Monospace => &self.monospace[usize::from(medium)],
+            _ if style.weight >= 600 => self.bold.as_ref().unwrap_or(&self.medium),
             _ if medium => &self.medium,
             _ => &self.normal,
-        };
-        (advances, style.size)
+        }
+    }
+
+    pub(crate) fn ascii_advances(&self, style: TextStyle) -> (&[f32; 95], f32) {
+        let style = self.resolve(style);
+        (self.advances(style), style.size)
     }
 
     pub fn lines(
@@ -219,12 +226,7 @@ impl TextMetrics {
     ) -> usize {
         let style = self.resolve(style);
         let medium = style.weight >= 500;
-        let advances = match style.family {
-            FontFamily::Serif => &self.serif[usize::from(medium)],
-            FontFamily::Monospace => &self.monospace[usize::from(medium)],
-            _ if medium => &self.medium,
-            _ => &self.normal,
-        };
+        let advances = self.advances(style);
         if text.is_ascii() {
             let bytes = text.as_bytes();
             let len = bytes.len();
@@ -338,12 +340,7 @@ impl TextMetrics {
     pub fn width(&self, text: &str, style: TextStyle) -> f32 {
         let style = self.resolve(style);
         let medium = style.weight >= 500;
-        let advances = match style.family {
-            FontFamily::Serif => &self.serif[usize::from(medium)],
-            FontFamily::Monospace => &self.monospace[usize::from(medium)],
-            _ if medium => &self.medium,
-            _ => &self.normal,
-        };
+        let advances = self.advances(style);
         self.width_resolved(text, style, medium, advances)
     }
 

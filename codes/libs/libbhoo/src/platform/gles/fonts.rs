@@ -1615,6 +1615,9 @@ impl Renderer {
         } else {
             fill_ascii(med, &mut metrics.medium);
         }
+        if let Some(bold) = self.fonts.sans.bold.filter(|bold| *bold != med_id) {
+            fill_ascii(self.fonts.face(bold), metrics.bold.insert([0.5; 95]));
+        }
         metrics.set_family_advance(0, '•' as u32, measure_one(reg, '•'), measure_one(med, '•'));
         for (family, advances) in [(1, &mut metrics.serif), (2, &mut metrics.monospace)] {
             let (id_reg, _, _) = self.fonts.select(family, weight_bucket(400), false);

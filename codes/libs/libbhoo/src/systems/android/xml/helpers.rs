@@ -100,7 +100,7 @@ pub(super) fn spinner_row_offsets(cache:&mut HashMap<String,(u64,std::sync::Arc<
     entries.hash(&mut hash);width.to_bits().hash(&mut hash);divider.to_bits().hash(&mut hash);
     templates.map(|t|(t.dropdown as *const Node as usize,t.text_id)).hash(&mut hash);
     if let Some(row_state)=row_state.as_ref() {hash_adapter_environment(&mut hash,row_state);}
-    for value in metrics.normal.iter().chain(metrics.medium.iter()) {value.to_bits().hash(&mut hash);}
+    for value in metrics.normal.iter().chain(metrics.medium.iter()).chain(metrics.bold.iter().flatten()) {value.to_bits().hash(&mut hash);}
     let fingerprint=hash.finish();
     if let Some((old,offsets))=cache.get(key) {if *old==fingerprint {return offsets.clone();}}
     let mut offsets=Vec::with_capacity(entries.len()+1);offsets.push(0.0);
