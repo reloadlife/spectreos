@@ -694,6 +694,11 @@ pub enum DrawCommand {
         width: f32,
         color: Color,
     },
+    /// A filled shape with four corners, given in order around it. It must be convex.
+    Quad {
+        points: [[f32; 2]; 4],
+        color: Color,
+    },
     PushClip(Rect),
     PopClip,
     PushScaleY {
@@ -874,6 +879,8 @@ pub struct Ui {
     overlay_active: bool,
     /// Whether the window was asked to close, and stayed.
     pub close_requested: bool,
+    /// Whether the window got the keyboard, at its start or back from another one.
+    pub window_activated: bool,
     tooltip_visible: bool,
     tooltip_dismissed: Option<u64>,
     tooltip_started: Option<(u64, f64)>,
@@ -927,6 +934,7 @@ impl Default for Ui {
             pause_generation: 0,
             overlay_active: false,
             close_requested: false,
+            window_activated: false,
             tooltip_visible: false,
             tooltip_dismissed: None,
             tooltip_started: None,

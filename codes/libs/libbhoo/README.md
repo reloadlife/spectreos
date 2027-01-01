@@ -50,8 +50,9 @@ cargo run --release --features desktop --example components
 - **Light and dark:** [`use_color_scheme`](docs/components/theme-tokens.md#light-and-dark) follows the system, and the title bar fits.
 - **Files and folders:** [`file_dialog`](docs/components/file-chooser-integration.md#in-native-windows) shows the system's own dialog.
 - **An app's own look:** its [fonts](docs/components/typography-text.md#an-apps-own-fonts) and [line icons](docs/components/icon.md#icons-of-an-apps-own) can be inside the program.
-- **Window:** `min_size` sets how small it can get. Escape closes a window when nothing in it uses the key; `close_on_escape: false` turns that off for apps people keep open. `FrameAction::BlockClose` keeps a window open while it finishes something, and `Frame::close_requested` tells that someone wants it closed.
+- **Window:** `min_size` sets how small it can get. Escape closes a window when nothing in it uses the key; `close_on_escape: false` turns that off for apps people keep open. `FrameAction::BlockClose` keeps a window open while it finishes something, and `Frame::close_requested` tells that someone wants it closed. `Frame::window_activated` tells that the window came to the front, which is when to look again at what other programs may have changed.
 - **Shortcuts:** [`Key::Shortcut` and `Key::Function`](docs/components/shortcut-hint.md), for Ctrl with a letter or digit and for F1 to F24.
+- **Drawing of an app's own:** `paint_rect`, `paint_line`, `paint_arc`, `paint_text` and `paint_quad`, which fills any convex shape with four corners. `control` makes a place in it one to click, and `pointer` tells where in it the pointer is.
 - **Resources:** an untouched window does not draw. Animations draw no more often than the display can show, even where the driver would allow more, and stop while the window is minimized.
 
 The `desktop_basics` example shows these together with a [map of what fills a folder](docs/components/treemap.md), measured on another thread:

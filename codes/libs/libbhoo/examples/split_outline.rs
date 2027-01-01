@@ -1,4 +1,4 @@
-//! Headless renderer sample for a transparent outlined split button.
+//! Headless renderer sample for a transparent outlined split button and a filled shape.
 use bhoo::{
     window::{self, FrameAction, WindowOptions},
     *,
@@ -40,6 +40,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     variant: ButtonVariant::Outlined,
                     ..SplitButtonOptions::default()
                 },
+            );
+            // A diamond, which has no edge along a row or a column of pixels.
+            f.paint_quad(
+                [[265.0, 20.0], [285.0, 30.0], [265.0, 40.0], [245.0, 30.0]],
+                Color(240, 220, 200, 255),
             );
             if smoke && frames >= 4 {
                 FrameAction::Exit

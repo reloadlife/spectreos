@@ -436,6 +436,11 @@ impl Frame<'_> {
                     }
                     *width *= scale;
                 }
+                DrawCommand::Quad { points, .. } => {
+                    for p in points {
+                        *p = point(*p);
+                    }
+                }
                 DrawCommand::Loading { bounds, .. }
                 | DrawCommand::Shape { bounds, .. }
                 | DrawCommand::PushClip(bounds) => rect(bounds),
@@ -463,7 +468,8 @@ impl Frame<'_> {
                 | DrawCommand::Image { color, .. }
                 | DrawCommand::Arc { color, .. }
                 | DrawCommand::Line { color, .. }
-                | DrawCommand::Polyline { color, .. } => *color = color.opacity(alpha),
+                | DrawCommand::Polyline { color, .. }
+                | DrawCommand::Quad { color, .. } => *color = color.opacity(alpha),
                 _ => {}
             }
         }

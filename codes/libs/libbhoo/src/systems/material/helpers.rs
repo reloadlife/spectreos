@@ -185,6 +185,10 @@ impl Frame<'_> {
             color,
         });
     }
+    /// Fill a convex shape with four corners, given in order around it.
+    pub fn paint_quad(&mut self, points: [[f32; 2]; 4], color: Color) {
+        self.commands.push(DrawCommand::Quad { points, color });
+    }
     /// Paint a circular arc with flat ends.
     pub fn paint_arc(&mut self, bounds: Rect, start: f32, sweep: f32, stroke: f32, color: Color) {
         self.commands.push(DrawCommand::Arc {
@@ -347,6 +351,11 @@ impl Frame<'_> {
     pub fn close_requested(&self) -> bool {
         self.ui.close_requested
     }
+    /// Whether the window came to the front since the last frame. What may have changed while
+    /// someone was in another program can be read again now, without looking all the time.
+    pub fn window_activated(&self) -> bool {
+        self.ui.window_activated
+    }
     /// Put text on the clipboard.
     pub fn copy_text(&mut self, text: impl Into<String>) {
         self.ui.copied = Some(text.into());
@@ -357,6 +366,11 @@ impl Frame<'_> {
     }
     pub fn pressed_key(&self, key: Key) -> bool {
         self.enabled && self.input.key.is_some_and(|k| k.key == key && k.pressed)
+    }
+    /// Where the pointer is, if it is in the window. What a control shows at each place inside it
+    /// can follow this; whether the control has the pointer is in its `Response`.
+    pub fn pointer(&self) -> Option<[f32; 2]> {
+        self.input.pointer
     }
     pub fn pointer_in(&self, bounds: Rect) -> bool {
         self.input

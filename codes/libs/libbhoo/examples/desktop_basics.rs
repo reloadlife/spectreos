@@ -128,6 +128,9 @@ impl App {
             println!("scheme {scheme:?}");
         }
         self.scheme = Some(scheme);
+        if self.report && frame.window_activated() {
+            println!("activated");
+        }
         self.listen(frame);
         let bounds = frame.available();
         if frame.button(1, "Choose a folder").clicked && self.choosing.is_none() {

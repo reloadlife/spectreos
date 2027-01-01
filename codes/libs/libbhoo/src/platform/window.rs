@@ -750,6 +750,8 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> App<F> {
         let mut requested = None;
         let mut active_bounds = None;
         self.ui.shift = self.held.shift_key();
+        // Only this event asks for the focus back.
+        self.ui.window_activated = refocus;
         if input.blurred {
             self.refocus = self.ui.editing().and(self.ui.focused()).or(self.refocus);
         } else if refocus && let Some(id) = self.refocus.take() {
