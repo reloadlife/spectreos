@@ -1,5 +1,25 @@
 use crate::*;
 
+/// What a control with the app's own looks is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ControlOptions {
+    pub role: Role,
+    pub enabled: bool,
+    pub checked: Option<CheckState>,
+    /// Whether Tab stops at it.
+    pub tab_stop: bool,
+}
+impl Default for ControlOptions {
+    fn default() -> Self {
+        Self {
+            role: Role::Button,
+            enabled: true,
+            checked: None,
+            tab_stop: true,
+        }
+    }
+}
+
 impl Frame<'_> {
     pub fn viewport(&self) -> Rect {
         self.ui.viewport.unwrap_or(self.clip)
@@ -195,6 +215,29 @@ impl Frame<'_> {
         self.semantic(r, role, label, false, None, None, None);
         r
     }
+    /// Like `target`, for what can also be ticked, or what Tab passes over.
+    pub fn control(
+        &mut self,
+        id: u64,
+        bounds: Rect,
+        label: &str,
+        options: ControlOptions,
+    ) -> Response {
+        let response = self.interact(id, bounds, options.enabled);
+        if !options.tab_stop && self.ui.next_focus_order.last() == Some(&id) {
+            self.ui.next_focus_order.pop();
+        }
+        self.semantic(
+            response,
+            options.role,
+            label,
+            false,
+            options.checked,
+            None,
+            None,
+        );
+        response
+    }
     pub fn target_roving(
         &mut self,
         id: u64,
@@ -298,6 +341,11 @@ impl Frame<'_> {
         // A third click begins anew.
         self.ui.last_click = (!double).then_some((response.id, part, now));
         double
+    }
+    /// Whether someone closed the window since the last frame, which `FrameAction::BlockClose`
+    /// kept open. Finish what is going on, and then return `FrameAction::Exit`.
+    pub fn close_requested(&self) -> bool {
+        self.ui.close_requested
     }
     /// Put text on the clipboard.
     pub fn copy_text(&mut self, text: impl Into<String>) {

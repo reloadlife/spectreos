@@ -19,6 +19,8 @@ This is one family specification; variants share this document. The names descri
 
 Render localized key names and separators with an accessible full shortcut description; do not register shortcuts implicitly.
 
+In native windows an app asks for its shortcuts itself: `frame.pressed_key(Key::Shortcut('f'))` is Ctrl+F, also on layouts with other letters, and `Key::Function(5)` is F5. They arrive while text is edited too, except that Ctrl with A, C, V, X, Y and Z then also does its usual work there. The web host doesn't send them yet.
+
 The proposed public contract should expose the value/state and action results described above. The caller owns application data. Preserve stable IDs and prevent stale callbacks after removal. Final Rust signatures remain open until the supporting input, layout and semantic infrastructure is available.
 
 ## Motion and animation

@@ -61,6 +61,7 @@ impl App {
             height: (area.height - 16.0).max(100.0),
             row_height: 36.0,
             count: self.names.len(),
+            ..PickList::default()
         };
         let (names, folder, file) = (&self.names, &self.folder_icon, &self.file_icon);
         let answer = frame.pick_list(2, list, &mut self.list, |frame, row| {

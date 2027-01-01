@@ -9,7 +9,7 @@ use crate::{
         clipboard::Clipboard,
         context::{self, Opened, nonzero},
         gles::{BackgroundMode, Renderer},
-        keys::{EditKey, edit_key},
+        keys::{EditKey, edit_key, window_key},
         pacing::{Pace, Pacer},
         profile::{EnvOverrides, FrameSample, InputScript, Profiler, ScriptAction},
     },
@@ -71,6 +71,9 @@ pub struct WindowOptions {
     pub font: Option<PathBuf>,
     /// Fonts inside the program, used instead of `font`.
     pub app_fonts: Option<crate::AppFonts>,
+    /// A font inside the program for `FontFamily::Display`. Without one that is the font of all
+    /// other text.
+    pub display_font: Option<&'static [u8]>,
     /// Optional PPM capture of the frame presented with FrameAction::Exit.
     pub capture: Option<PathBuf>,
     pub motion: MotionPreference,
@@ -91,6 +94,7 @@ impl Default for WindowOptions {
             password_ime: false,
             font: None,
             app_fonts: None,
+            display_font: None,
             capture: None,
             motion: MotionPreference::Full,
             ripple_style: crate::RippleStyle::default(),
@@ -106,7 +110,8 @@ pub enum FrameAction {
     Wait,
     /// Request another frame (e.g. a running animation).
     Redraw,
-    /// Wait for input or a scheduled wake while ignoring window close requests.
+    /// Wait for input or a scheduled wake while ignoring window close requests, of which
+    /// `Frame::close_requested` tells.
     BlockClose,
     /// Present this frame, then close the window.
     Exit,
@@ -336,6 +341,9 @@ impl Graphics {
             Some(fonts) => Renderer::with_app_fonts(gl, fonts)?,
             None => Renderer::new(gl, &font)?,
         };
+        if let Some(font) = options.display_font {
+            renderer.set_display_font(font)?;
+        }
         renderer.set_background_mode(bg_mode);
         if enable_gpu_timers {
             renderer.set_gpu_timers(true);
@@ -792,6 +800,7 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> App<F> {
             graphics.window.set_ime_allowed(false);
             self.ime_field = None;
         }
+        self.ui.close_requested = false;
         self.follow_editing();
         self.follow_frame();
         let Some(graphics) = self.graphics.as_mut() else {
@@ -1094,6 +1103,10 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
         }
         match event {
             WindowEvent::CloseRequested if !self.block_close => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                self.ui.close_requested = true;
+                request_frame(&mut self.pacer, &graphics.window);
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 let shortcut_modifier =
                     self.held.control_key() || self.held.alt_key() || self.held.super_key();
@@ -1136,7 +1149,7 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                             .filter(|_| chars.next().is_none())
                             .map(UiKey::Character)
                     }
-                    _ => None,
+                    ref key => window_key(key, event.physical_key, self.held),
                 };
                 if let Some(edit) = edit {
                     let key = key.map(|key| KeyInput {

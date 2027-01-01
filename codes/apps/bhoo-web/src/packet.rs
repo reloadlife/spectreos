@@ -66,7 +66,7 @@ pub(super) fn encode(ui: &Ui, commands: &[DrawCommand], packet: &mut Vec<u8>, sc
                 color(packet, *c);
                 f32v(packet, style.size);
                 let family_bits = match style.family {
-                    FontFamily::System | FontFamily::Sans => 0_u32,
+                    FontFamily::System | FontFamily::Sans | FontFamily::Display => 0_u32,
                     FontFamily::Serif => 1_u32,
                     FontFamily::Monospace => 2_u32,
                 };

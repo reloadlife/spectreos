@@ -71,6 +71,8 @@ WindowOptions {
 
 They replace the system's sans-serif family. Other weights and italics are made from them, and scripts, symbols and emoji that they lack still come from the system. The fonts are read where they are in the program, without a copy.
 
+`WindowOptions::display_font` adds one for large figures and titles, which `FontFamily::Display` then uses in every weight. Text without that font stays in the font of everything else.
+
 `Frame::shortened_text` cuts a text that doesn't fit and ends it in an ellipsis.
 
 ## Motion and animation

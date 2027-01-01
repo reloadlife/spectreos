@@ -9,6 +9,8 @@ pub enum FontFamily {
     Sans,
     Serif,
     Monospace,
+    /// For large figures and titles, where the app brings a font of its own for them.
+    Display,
 }
 
 /// Fonts inside the program, as TTF or OTF files, for an app that looks the same everywhere.
@@ -135,6 +137,8 @@ pub struct TextMetrics {
     pub bold: Option<[f32; 95]>,
     pub serif: [[f32; 95]; 2],
     pub monospace: [[f32; 95]; 2],
+    /// Without a font for it, it's as the system font.
+    pub display: Option<[f32; 95]>,
     /// Normalized password-mask bullet advance, by font family and weight.
     pub bullet: [[f32; 2]; 3],
     pub system_font: SystemFont,
@@ -150,6 +154,7 @@ impl Default for TextMetrics {
             bold: None,
             serif: [[0.55; 95]; 2],
             monospace: [[0.60; 95]; 2],
+            display: None,
             bullet: [[0.35; 2], [0.35; 2], [0.60; 2]],
             system_font: SystemFont::Default,
             normal_baseline_offset: 0.3,
@@ -206,6 +211,9 @@ impl TextMetrics {
         match style.family {
             FontFamily::Serif => &self.serif[usize::from(medium)],
             FontFamily::Monospace => &self.monospace[usize::from(medium)],
+            FontFamily::Display if self.display.is_some() => {
+                self.display.as_ref().unwrap_or(&self.normal)
+            }
             _ if style.weight >= 600 => self.bold.as_ref().unwrap_or(&self.medium),
             _ if medium => &self.medium,
             _ => &self.normal,

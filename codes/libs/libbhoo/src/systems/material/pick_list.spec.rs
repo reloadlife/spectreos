@@ -39,6 +39,7 @@ impl Test {
             height: 100.0,
             row_height: 20.0,
             count: self.count,
+            ..PickList::default()
         };
         self.painted.clear();
         let (state, painted) = (&mut self.state, &mut self.painted);
@@ -192,4 +193,138 @@ fn a_list_that_shrinks_keeps_a_row_that_exists() {
     test.frame(Input::default());
     assert_eq!(test.state.selected(), None);
     assert!(test.painted.is_empty());
+}
+
+/// Titles at 0 and 3, rows of three heights, and a control at the right of each row.
+struct Mixed {
+    ui: Ui,
+    state: PickListState,
+    time: f64,
+    ticked: Vec<usize>,
+}
+
+const TOPS: [f32; 7] = [0.0, 30.0, 50.0, 90.0, 120.0, 180.0, 200.0];
+
+impl Mixed {
+    fn new() -> Self {
+        let mut test = Self {
+            ui: Ui::default(),
+            state: PickListState::default(),
+            time: 0.0,
+            ticked: Vec::new(),
+        };
+        test.frame(Input::default());
+        test
+    }
+
+    fn frame(&mut self, input: Input) -> PickListResponse {
+        self.time += 0.02;
+        let input = Input {
+            time: self.time,
+            ..input
+        };
+        let list = PickList {
+            label: "Found",
+            height: 100.0,
+            count: 6,
+            tops: &TOPS,
+            headings: &[0, 3],
+            ..PickList::default()
+        };
+        let (state, ticked) = (&mut self.state, &mut self.ticked);
+        let mut answer = None;
+        self.ui.frame(input, AREA, 0.0, |frame| {
+            answer = Some(frame.pick_list(1, list, state, |frame, row| {
+                let place = Rect {
+                    x: row.bounds.x + 150.0,
+                    width: 20.0,
+                    ..row.bounds
+                };
+                let options = ControlOptions {
+                    role: Role::Checkbox,
+                    checked: Some(CheckState::Unchecked),
+                    tab_stop: false,
+                    ..ControlOptions::default()
+                };
+                let id = 100 + row.index as u64;
+                if frame.control(id, place, "Tick", options).clicked {
+                    ticked.push(row.index);
+                }
+            }));
+        });
+        answer.unwrap()
+    }
+
+    fn click(&mut self, x: f32, y: f32) -> PickListResponse {
+        let pointer = Some([x, y]);
+        self.frame(Input {
+            pointer,
+            pressed: true,
+            ..Input::default()
+        });
+        self.frame(Input {
+            pointer,
+            released: true,
+            ..Input::default()
+        })
+    }
+
+    fn key(&mut self, key: Key) -> Option<usize> {
+        let press = |pressed| Input {
+            key: Some(KeyInput {
+                key,
+                pressed,
+                repeat: false,
+                shift: false,
+            }),
+            ..Input::default()
+        };
+        self.frame(press(true));
+        self.frame(press(false)).toggled
+    }
+}
+
+#[test]
+fn rows_have_their_own_heights_and_titles_are_passed_over() {
+    let mut test = Mixed::new();
+    test.click(50.0, 20.0 + 75.0);
+    assert_eq!(test.state.selected(), Some(2));
+    test.click(50.0, 20.0 + 10.0);
+    assert_eq!(test.state.selected(), Some(2), "a title isn't selected");
+    for (key, row) in [
+        (Key::Up, 1),
+        (Key::Up, 1),
+        (Key::Down, 2),
+        (Key::Down, 4),
+        (Key::End, 5),
+        (Key::PageUp, 4),
+        (Key::PageUp, 2),
+        (Key::Home, 1),
+        (Key::PageDown, 4),
+        (Key::PageDown, 5),
+    ] {
+        test.key(key);
+        assert_eq!(test.state.selected(), Some(row), "after {key:?}");
+        let (top, end) = (TOPS[row], TOPS[row + 1]);
+        let offset = test.state.offset;
+        assert!(offset <= top && end <= offset + 100.0, "{row} is in view");
+    }
+    test.key(Key::Home);
+    assert_eq!(test.state.offset, 0.0, "its title shows too");
+}
+
+#[test]
+fn a_control_in_a_row_is_clicked_instead_of_the_row() {
+    let mut test = Mixed::new();
+    let answer = test.click(160.0, 20.0 + 60.0);
+    assert_eq!(test.ticked, [2]);
+    assert!(!answer.response.clicked && test.state.selected().is_none());
+    // The keys belong to the list all the same, and Tab doesn't stop at the control.
+    assert_eq!(test.key(Key::Down), None);
+    assert_eq!(test.state.selected(), Some(1));
+    assert_eq!(test.key(Key::Space), Some(1));
+    // The scrollbar is the only other stop.
+    test.key(Key::Tab);
+    test.key(Key::Tab);
+    assert_eq!(test.ui.focused(), Some(1));
 }
