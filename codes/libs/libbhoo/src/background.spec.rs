@@ -72,3 +72,19 @@ fn work_that_panics_is_finished() {
     work.wait(end);
     assert!(work.is_done());
 }
+
+/// A window can look at progress less often than it comes, and rests until then.
+#[test]
+fn progress_that_waits_to_be_taken_wakes_nobody_again() {
+    let (waker, wakes) = counting();
+    let (work, reporter) = Background::pair(waker.clone());
+    for step in 0..10 {
+        reporter.update(step);
+        waker.answer();
+    }
+    assert_eq!((wakes.load(Ordering::SeqCst), work.take()), (1, Some(9)));
+    reporter.update(10);
+    waker.answer();
+    reporter.send(11);
+    assert_eq!(wakes.load(Ordering::SeqCst), 3);
+}

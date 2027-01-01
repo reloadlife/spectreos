@@ -38,6 +38,7 @@ if let Some(index) = answer.opened { open(index); }
 - **Ticking:** Space gives the selected row in `toggled`.
 - **Heights and titles:** `tops` says how far down each row begins, and last where the list ends, instead of `row_height`. Rows in `headings` can't be selected, and the keys pass over them.
 - **Controls in rows:** what `row` adds with `Frame::control` is clicked instead of the row. Rows come and go as the list scrolls, so give these `tab_stop: false`, and let Space or Enter do the same.
+- **On a page:** `margin` leaves room on both sides of the rows, so that the whole page scrolls with the list and the scrollbar is at its edge. With `plain` the app shows by itself which row is selected or under the pointer.
 - **From the app:** `select` changes the selection and scrolls to it, and `scroll_to_top` goes back to the start, for new contents.
 - **Shorter lists:** when rows disappear, the selection moves to the last row that is left.
 - **Scrolling:** with the wheel, a finger, or the scrollbar, which has its own space beside the rows and only shows when it is needed.

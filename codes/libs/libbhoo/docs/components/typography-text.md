@@ -35,7 +35,8 @@ pixels while keeping the widget's size and weight. Explicit families can be used
 for font previews and content that needs a particular face. Existing script
 fallbacks continue to supply glyphs.
 
-Layout uses per-family ASCII advance tables. Full shaping-aware measurement
+Layout uses per-family ASCII advance tables. The signs `… “ ” ‘ ’ – — ·` are
+measured too, in the system font. Full shaping-aware measurement
 and mixed-script wrapping remain outside this change. The preference applies
 to Bhoo text commands and native Bhoo hosts. External app rendering follows its
 own toolkit.

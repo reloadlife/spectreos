@@ -1129,6 +1129,7 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                     Key::Named(NamedKey::Tab) => Some(UiKey::Tab),
                     Key::Named(NamedKey::Enter) => Some(UiKey::Enter),
                     Key::Named(NamedKey::Backspace) => Some(UiKey::Character('\u{8}')),
+                    Key::Named(NamedKey::Delete) => Some(UiKey::Character('\u{7f}')),
                     Key::Named(NamedKey::Space) => Some(UiKey::Space),
                     Key::Named(NamedKey::ArrowLeft) => Some(UiKey::Left),
                     Key::Named(NamedKey::ArrowRight) => Some(UiKey::Right),

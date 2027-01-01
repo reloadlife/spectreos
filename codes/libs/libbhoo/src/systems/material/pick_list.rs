@@ -25,6 +25,10 @@ impl PickListState {
     pub fn select(&mut self, row: Option<usize>) {
         (self.selected, self.reveal) = (row, row);
     }
+    /// Say where the selected row is now, after the rows changed. Nothing scrolls.
+    pub fn move_selection(&mut self, row: Option<usize>) {
+        self.selected = row;
+    }
     pub fn scroll_to_top(&mut self) {
         (self.offset, self.reveal) = (0.0, None);
     }
@@ -43,6 +47,10 @@ pub struct PickList<'a> {
     pub tops: &'a [f32],
     /// Rows that are only titles, in order. They can't be selected.
     pub headings: &'a [usize],
+    /// Empty room on both sides of the rows, for a list that scrolls with the whole page.
+    pub margin: f32,
+    /// The app shows by itself which row is selected, and which is under the pointer.
+    pub plain: bool,
 }
 
 impl PickList<'_> {
@@ -88,6 +96,8 @@ pub struct PickListResponse {
     pub response: Response,
     /// Another row was selected, with the mouse or the keyboard.
     pub changed: bool,
+    /// The row that was clicked, also when it was the selected one already.
+    pub clicked: Option<usize>,
     /// The row of a double click, or the selected one on Enter.
     pub opened: Option<usize>,
     /// The selected row, when Space was pressed: to tick it, where rows can be.
@@ -124,6 +134,13 @@ impl Frame<'_> {
             width: (bounds.width - if max > 0.0 { GUTTER } else { 0.0 }).max(0.0),
             ..bounds
         };
+        // The rows stay in the middle where the margin has room for the scrollbar.
+        let right = list.margin.max(bounds.width - area.width);
+        let rows = Rect {
+            x: bounds.x + list.margin,
+            width: (bounds.width - list.margin - right).max(0.0),
+            ..bounds
+        };
         let last = count.checked_sub(1);
         let before = state.selected;
         state.selected = state
@@ -152,16 +169,16 @@ impl Frame<'_> {
         let under = self
             .input
             .pointer
-            .filter(|&point| area.intersect(self.clip).contains(point))
+            .filter(|&point| rows.intersect(self.clip).contains(point))
             .and_then(at);
         let by_pointer = self.pointer_activation == Some(id);
         if self.input.pressed && self.ui.active == Some(id) {
             // A click belongs to the row it began on, or to none.
             self.ui.part_focus.insert(id, under.unwrap_or(usize::MAX));
         }
-        let (mut opened, mut toggled) = (None, None);
+        let (mut clicked, mut opened, mut toggled) = (None, None, None);
         if response.clicked && by_pointer {
-            let clicked = under.filter(|&row| self.ui.part_focus.get(&id) == Some(&row));
+            clicked = under.filter(|&row| self.ui.part_focus.get(&id) == Some(&row));
             state.selected = clicked.or(state.selected);
             if self.double_clicked(response, clicked.unwrap_or(usize::MAX)) {
                 opened = clicked;
@@ -178,9 +195,9 @@ impl Frame<'_> {
         };
         let page_up = |at: usize| {
             let start = list.top(at + 1) - area.height;
-            let first =
-                list.at(start)
-                    .map_or(0, |row| if list.top(row) < start { row + 1 } else { row });
+            let first = list
+                .at(start)
+                .map_or(0, |row| if list.top(row) < start { row + 1 } else { row });
             first.min(at.saturating_sub(1))
         };
         let key = self.input.key.filter(|key| key.pressed).map(|key| key.key);
@@ -230,7 +247,7 @@ impl Frame<'_> {
         let place = |index: usize| Rect {
             y: area.y + list.top(index) - state.offset,
             height: list.top(index + 1) - list.top(index),
-            ..area
+            ..rows
         };
         // A press belongs to the control under it, and to the list where there is none.
         let pressed = self.input.pressed && self.ui.active == Some(id);
@@ -249,7 +266,7 @@ impl Frame<'_> {
                     selected: selected == Some(index),
                     hovered: hovered == Some(index),
                 };
-                if part.selected || part.hovered {
+                if !list.plain && (part.selected || part.hovered) {
                     let strength = if part.selected { 0.16 } else { 0.08 };
                     frame.rect(bounds, theme.radius, theme.text.opacity(strength));
                 }
@@ -301,6 +318,7 @@ impl Frame<'_> {
         PickListResponse {
             response,
             changed: state.selected != before,
+            clicked,
             opened,
             toggled,
         }

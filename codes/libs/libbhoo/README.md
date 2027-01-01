@@ -79,7 +79,7 @@ if frame.button(1, "Measure").clicked {
 while let Some(count) = self.measuring.as_ref().and_then(|work| work.take()) { self.count = count; }
 ```
 
-Use `send` for messages that must all arrive, such as results. Dropping the `Background` cancels the work, and work that panics is simply finished. A hidden window doesn't draw; the messages wait. Code with threads of its own can use `Background::pair` or `Frame::waker`. This works in every native window, with both features.
+Use `send` for messages that must all arrive, such as results. Dropping the `Background` cancels the work, and work that panics is simply finished. A hidden window doesn't draw; the messages wait. So does progress that the app leaves for later, to draw it a few times a second; it asks for that frame with `Frame::wake_at`. Code with threads of its own can use `Background::pair` or `Frame::waker`. This works in every native window, with both features.
 
 ## Project Layout & Development Guide
 

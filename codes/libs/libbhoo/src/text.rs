@@ -128,6 +128,9 @@ impl TextStyle {
     };
 }
 
+/// Signs outside ASCII that buttons, titles and sentences have all the time.
+pub(crate) const SIGNS: [char; 8] = ['…', '“', '”', '‘', '’', '–', '—', '·'];
+
 /// Backend-supplied normalized ASCII advances. Fixed storage; no per-frame font queries.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextMetrics {
@@ -141,6 +144,9 @@ pub struct TextMetrics {
     pub display: Option<[f32; 95]>,
     /// Normalized password-mask bullet advance, by font family and weight.
     pub bullet: [[f32; 2]; 3],
+    /// Advances of `… “ ” ‘ ’ – — ·` in the system font: normal, medium and bold. Without them
+    /// they are estimated, and a label that ends in one can be cut off.
+    pub signs: Option<[[f32; 8]; 3]>,
     pub system_font: SystemFont,
     /// Baseline displacement from the center of a text line, in em units.
     pub normal_baseline_offset: f32,
@@ -156,6 +162,7 @@ impl Default for TextMetrics {
             monospace: [[0.60; 95]; 2],
             display: None,
             bullet: [[0.35; 2], [0.35; 2], [0.60; 2]],
+            signs: None,
             system_font: SystemFont::Default,
             normal_baseline_offset: 0.3,
             medium_baseline_offset: 0.3,
@@ -390,6 +397,12 @@ impl TextMetrics {
                     '\u{00ad}' | '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{2060}' | '\u{feff}'
                 )
         };
+        let signs = match (style.family, style.weight) {
+            (FontFamily::Serif | FontFamily::Monospace, _) => None,
+            (_, 600..) => self.signs.as_ref().map(|signs| &signs[2]),
+            _ => self.signs.as_ref().map(|signs| &signs[usize::from(medium)]),
+        };
+        let sign = |ch: char| Some(signs?[SIGNS.iter().position(|sign| *sign == ch)?]);
         let mut add = |ch: char, wide: bool| {
             let code = ch as usize;
             width += if wide {
@@ -404,7 +417,7 @@ impl TextMetrics {
             } else if (32..127).contains(&code) {
                 advances[code - 32] * style.size
             } else {
-                style.size * 0.6
+                style.size * sign(ch).unwrap_or(0.6)
             };
             g_count += 1;
         };

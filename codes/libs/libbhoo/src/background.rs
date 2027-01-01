@@ -188,9 +188,11 @@ impl<M> Reporter<M> {
         state.updating = update;
         state.messages.push_back(message);
         drop(state);
-        drop(replaced);
         self.shared.arrived.notify_all();
-        self.waker.wake();
+        // For one that nobody has taken yet, the window was woken already.
+        if replaced.is_none() {
+            self.waker.wake();
+        }
     }
 }
 

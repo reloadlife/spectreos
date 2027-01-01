@@ -328,3 +328,69 @@ fn a_control_in_a_row_is_clicked_instead_of_the_row() {
     test.key(Key::Tab);
     assert_eq!(test.ui.focused(), Some(1));
 }
+
+#[test]
+fn a_margin_scrolls_with_the_list_and_selects_nothing() {
+    let mut ui = Ui::default();
+    let mut state = PickListState::default();
+    let (mut rows, mut time) = (Vec::new(), 0.0);
+    let mut frame = |state: &mut PickListState, input: Input| {
+        time += 0.02;
+        rows.clear();
+        let mut answer = None;
+        let drawn = ui.frame(Input { time, ..input }, AREA, 0.0, |frame| {
+            let list = PickList {
+                height: 100.0,
+                row_height: 20.0,
+                count: 50,
+                margin: 30.0,
+                plain: true,
+                ..PickList::default()
+            };
+            answer = Some(frame.pick_list(1, list, state, |_, row| rows.push(row.bounds)));
+        });
+        let tinted = drawn
+            .iter()
+            .filter(|command| matches!(command, DrawCommand::RoundedRect { bounds, .. } if bounds.x == rows[0].x))
+            .count();
+        (answer.unwrap(), rows[0], tinted)
+    };
+    let (_, first, _) = frame(&mut state, Input::default());
+    assert_eq!((first.x, first.width), (AREA.x + 30.0, AREA.width - 60.0));
+    let mut click = |state: &mut PickListState, x| {
+        let pointer = Some([x, first.y + 30.0]);
+        frame(
+            state,
+            Input {
+                pointer,
+                pressed: true,
+                ..Input::default()
+            },
+        );
+        frame(
+            state,
+            Input {
+                pointer,
+                released: true,
+                ..Input::default()
+            },
+        )
+    };
+    assert_eq!(click(&mut state, AREA.x + 10.0).0.clicked, None);
+    assert_eq!(state.selected(), None);
+    for _ in 0..2 {
+        let (answer, _, tinted) = click(&mut state, AREA.x + 50.0);
+        assert_eq!((answer.clicked, tinted), (Some(1), 0));
+    }
+    let scroll = Input {
+        pointer: Some([AREA.x + 10.0, first.y + 30.0]),
+        scroll: [0.0, 40.0],
+        ..Input::default()
+    };
+    frame(&mut state, scroll);
+    assert!(state.offset > 0.0);
+    // What was selected has another place now, which isn't a reason to go there.
+    state.move_selection(Some(0));
+    frame(&mut state, Input::default());
+    assert!(state.offset > 0.0 && state.selected() == Some(0));
+}

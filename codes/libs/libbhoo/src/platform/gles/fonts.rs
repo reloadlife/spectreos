@@ -1643,6 +1643,13 @@ impl Renderer {
             fill_ascii(self.fonts.face(bold), metrics.bold.insert([0.5; 95]));
         }
         metrics.set_family_advance(0, '•' as u32, measure_one(reg, '•'), measure_one(med, '•'));
+        let bold = self.fonts.face(self.fonts.sans.bold.unwrap_or(med_id));
+        metrics.signs = Some([reg, med, bold].map(|face| {
+            crate::text::SIGNS.map(|sign| {
+                let is_there = face.hb_font.charmap().map_unicode(sign).is_some();
+                if is_there { measure_one(face, sign) } else { 0.6 }
+            })
+        }));
         for (family, advances) in [(1, &mut metrics.serif), (2, &mut metrics.monospace)] {
             let (id_reg, _, _) = self.fonts.select(family, weight_bucket(400), false);
             let (id_med, _, _) = self.fonts.select(family, weight_bucket(500), false);
