@@ -21,6 +21,28 @@ Prefer desktop chooser services when available; expose async cancellation/result
 
 The proposed public contract should expose the value/state and action results described above. The caller owns application data. Preserve stable IDs and prevent stale callbacks after removal. Final Rust signatures remain open until the supporting input, layout and semantic infrastructure is available.
 
+### In native windows
+
+`Frame::file_dialog` shows the system's own dialog to open one or several files or folders, or to save a file. The window goes on drawing meanwhile.
+
+```rust
+// Keep what it returns in the app's state.
+self.choosing = Some(frame.file_dialog(FileDialog {
+    kind: FileDialogKind::OpenFolder,
+    title: "Choose a folder".into(),
+    ..FileDialog::default()
+}));
+// In later frames:
+if let Some(paths) = self.choosing.as_ref().and_then(|choosing| choosing.take()) { open(paths); }
+```
+
+- **Answer:** the paths arrive once. When `is_done` says so without any, the dialog was cancelled, or the system has none. Dropping it ignores a late answer, so a closed page can't be surprised by one.
+- **Windows:** the system's dialog, attached to the window.
+- **Linux:** the desktop portal, which shows GNOME's, KDE's or another desktop's own dialog, or `zenity` where there is no portal. It is attached to the window on X11, and stands alone on Wayland.
+- **SpectreOS and other hosts:** with only the `wayland` feature there is no dialog, and it counts as cancelled. A host can show its own with `Ui::take_file_dialogs`.
+
+It needs the `desktop` feature and comes from the `rfd` crate (MIT). `tools/test-bhoo-desktop.py` chooses a folder and cancels on X11, with a stand-in for the portal, and on Windows with the real dialog.
+
 ## Motion and animation
 
 Animate only Bhoo-owned affordances; the system chooser owns its own presentation and motion policy.
@@ -72,6 +94,6 @@ The snapshots omit dependencies, tests, assets and build configuration, so they 
 
 Demonstrates: Real browser file chooser and selected filename; no upload or file-content read.
 
-Remaining scope: Wayland desktop portal open/save/multi-selection adapter.
+Remaining scope: The web demo uses the browser's own chooser; `Frame::file_dialog` is for native windows. There, attaching the dialog to the window on Wayland, and closing it from the app, remain.
 
 See [demo coverage and motion baseline](../demo-coverage.md). The state/motion contracts above describe the target design; they are not all established by this preview.

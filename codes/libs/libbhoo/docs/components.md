@@ -133,6 +133,7 @@ These entries broaden Bhoo beyond Material Web. Several are implementation-libra
 | [Sort header](components/sort-header.md) | Direction state, keyboard activation, sort announcement | Angular `sort/` | P1 |
 | [Paginator](components/paginator.md) | Page size, range label, previous/next controls | Angular `paginator/` | P1 |
 | [Tree](components/tree.md) | Nested/flat models, expansion, selection | Angular `tree/` | P1 |
+| [Treemap](components/treemap.md) | Nested amounts as tiles, such as what fills a disk | Squarified treemaps (Bruls, Huizing and van Wijk) | P1 |
 | [Stepper](components/stepper.md) | Linear/nonlinear workflow with validation | Angular `stepper/`; Flutter `Stepper` | P2 |
 | [Grid list / image list](components/grid-list-image-list.md) | Structured tiles, captions, image placement | Angular `grid-list/`; Android `ImageList.md` | P1 |
 | [Avatar](components/avatar.md) | Image, initials, or fallback icon | Flutter `CircleAvatar` | P1 |

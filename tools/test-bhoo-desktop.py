@@ -3,12 +3,14 @@
 
 Builds the examples with the `desktop` feature, checks the pixels they draw, and checks that an
 endless animation does not draw more often than a display can show and an untouched window rests.
-Then it types into text fields, with real keys, clicks and the system clipboard.
+Then it types into text fields, with real keys, clicks and the system clipboard, switches the
+system between light and dark, and answers a dialog for folders.
 
-Requires cargo and a font (see BHOO_FONT). On Linux also Xvfb, xdotool, xclip and an EGL/GLES
-implementation. On Windows, set BHOO_ANGLE to a folder with libEGL.dll and libGLESv2.dll to draw with ANGLE, which
+Requires cargo and a font (see BHOO_FONT). On Linux also Xvfb, xdotool, xclip, dbus-daemon, Python's
+dbus and gi packages (python3-dbus and python3-gi), and an EGL/GLES implementation. On Windows, set BHOO_ANGLE to a folder with libEGL.dll and libGLESv2.dll to draw with ANGLE, which
 also works without a graphics card. Uses only Python's standard library. On Windows it moves the
-pointer and replaces the clipboard of the running desktop.
+pointer, replaces the clipboard of the running desktop, and changes its light or dark mode for a
+moment.
 """
 import contextlib
 import ctypes
@@ -32,7 +34,7 @@ WINDOWS = sys.platform == "win32"
 
 def build():
     """Build each example once and return where cargo put it."""
-    names = dict.fromkeys([*(name for name, _ in EXAMPLES), "text_edit"])
+    names = dict.fromkeys([*(name for name, _ in EXAMPLES), "text_edit", "desktop_basics"])
     command = ["cargo", "build", "--locked", "--features", "desktop", "--message-format=json"]
     command += [part for name in names for part in ("--example", name)]
     output = subprocess.run(command, cwd=CRATE, check=True, stdout=subprocess.PIPE, text=True)
@@ -52,7 +54,7 @@ def display():
         return
     if not shutil.which("Xvfb"):
         raise SystemExit("Xvfb is required for this smoke test")
-    for tool in ("xdotool", "xclip"):
+    for tool in ("xdotool", "xclip", "dbus-daemon"):
         if not shutil.which(tool):
             raise SystemExit(f"{tool} is required for this smoke test")
     read, write = os.pipe()
@@ -73,6 +75,120 @@ def display():
         except subprocess.TimeoutExpired:
             server.kill()
             server.wait()
+
+
+class Portal:
+    """The services of a Linux desktop, on a bus of their own: see fake-desktop-portal.py."""
+
+    def __init__(self, log):
+        self.bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address"],
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self.env = {"DBUS_SESSION_BUS_ADDRESS": self.bus.stdout.readline().strip()}
+        self.log = log
+        with log.open("wb") as output:
+            self.service = subprocess.Popen(
+                [self.python(), TOOLS / "fake-desktop-portal.py", "1"],
+                env=dict(os.environ, **self.env), stdin=subprocess.PIPE, stdout=output)
+        wait_for(lambda: self.lines(), "the desktop portal")
+
+    @staticmethod
+    def python():
+        """Python's D-Bus packages belong to the system's own Python, which may not be ours."""
+        for name in (sys.executable, "/usr/bin/python3", "/usr/bin/python3.12"):
+            found = shutil.which(name)
+            if found and not subprocess.run([found, "-c", "import dbus, gi"],
+                                            stderr=subprocess.DEVNULL).returncode:
+                return found
+        raise SystemExit("python3-dbus and python3-gi are required for this smoke test")
+
+    def lines(self):
+        return self.log.read_text(encoding="utf-8").splitlines()
+
+    def say(self, command):
+        self.service.stdin.write(f"{command}\n".encode())
+        self.service.stdin.flush()
+
+    def set_dark(self, dark):
+        self.say(f"scheme {1 if dark else 2}")
+
+    def dialog(self, number):
+        """Wait until an app has asked for its first, second … dialog."""
+        line = wait_for(lambda: self.lines()[number:], f"dialog {number}")[0]
+        asked = json.loads(line)
+        assert asked["directory"] and asked["parent"].startswith("x11:"), asked
+
+    def choose(self, path):
+        self.say(f"choose {path}")
+
+    def cancel(self):
+        self.say("cancel")
+
+    def close(self):
+        for process in (self.service, self.bus):
+            process.kill()
+            process.wait()
+
+
+class WindowsShell:
+    """The running Windows desktop's own setting and dialogs."""
+
+    env = {}
+    PLACE = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+    NAME = "AppsUseLightTheme"
+    TITLE = "What fills this folder?"
+
+    def __init__(self):
+        import winreg
+        self.registry = winreg
+        self.before = self.light()
+
+    def light(self):
+        with contextlib.suppress(FileNotFoundError):
+            with self.registry.OpenKey(self.registry.HKEY_CURRENT_USER, self.PLACE) as key:
+                return self.registry.QueryValueEx(key, self.NAME)[0]
+        return 1
+
+    def set_light(self, light):
+        with self.registry.CreateKey(self.registry.HKEY_CURRENT_USER, self.PLACE) as key:
+            self.registry.SetValueEx(key, self.NAME, 0, self.registry.REG_DWORD, light)
+        every_window, setting_changed, unless_hung = 0xFFFF, 0x1A, 2
+        ctypes.windll.user32.SendMessageTimeoutW(
+            every_window, setting_changed, 0, ctypes.c_wchar_p("ImmersiveColorSet"), unless_hung,
+            1000, None)
+
+    def set_dark(self, dark):
+        self.set_light(0 if dark else 1)
+
+    def dialog(self, number):
+        self.user = WindowsUser({}, self.TITLE)
+        time.sleep(1)
+
+    def gone(self):
+        wait_for(lambda: not ctypes.windll.user32.FindWindowW(None, self.TITLE), "the dialog to go")
+
+    def choose(self, path):
+        self.user.copy(str(path))
+        self.user.press("ctrl", "v")
+        time.sleep(0.3)
+        self.user.press("Return")
+        self.gone()
+
+    def cancel(self):
+        self.user.press("Escape")
+        self.gone()
+
+    def close(self):
+        self.set_light(self.before)
+
+
+@contextlib.contextmanager
+def desktop(folder):
+    """The system around the windows: its light or dark setting, and its dialogs."""
+    system = WindowsShell() if WINDOWS else Portal(folder / "portal.txt")
+    try:
+        yield system
+    finally:
+        system.close()
 
 
 def check_pace(program, env, folder):
@@ -155,7 +271,8 @@ class X11User:
 class WindowsUser:
     """Somebody at the keyboard and mouse of the running Windows desktop."""
 
-    KEYS = {"ctrl": 0x11, "shift": 0x10, "Return": 0x0D, "Left": 0x25, "End": 0x23}
+    KEYS = {"ctrl": 0x11, "shift": 0x10, "Return": 0x0D, "Left": 0x25, "End": 0x23,
+            "Escape": 0x1B}
     EXTENDED, UP = 1, 2
     UNICODE_TEXT, MOVABLE = 13, 2
 
@@ -237,13 +354,15 @@ def wait_for(ready, what, seconds=10):
         time.sleep(0.05)
 
 
-def check_editing(program, env, folder, backend):
-    """Typing, moving, copying, pasting and undoing, and a quiet window afterwards."""
+@contextlib.contextmanager
+def reporting(program, env, folder, *arguments):
+    """Run an example, and give a function that waits for a line it prints."""
     report = folder / "report.txt"
     with report.open("wb") as output:
-        process = subprocess.Popen([program, "--report"], env=env, stdout=output)
+        process = subprocess.Popen([program, "--report", *arguments], env=env, stdout=output)
 
     def shows(line):
+        """Wait until this is the last line that begins with the same word."""
         def last():
             lines = report.read_text(encoding="utf-8").splitlines()
             lines = [text for text in lines if text.split(" ")[0] == line.split(" ")[0]]
@@ -254,6 +373,15 @@ def check_editing(program, env, folder, backend):
             raise AssertionError(f"{error}. It printed:\n{report.read_text(encoding='utf-8')}")
 
     try:
+        yield process, shows
+    finally:
+        process.kill()
+        process.wait()
+
+
+def check_editing(program, env, folder, backend):
+    """Typing, moving, copying, pasting and undoing, and a quiet window afterwards."""
+    with reporting(program, env, folder) as (process, shows):
         user = (WindowsUser if WINDOWS else X11User)(env, "Bhoo text")
         time.sleep(1)
         user.click(200, 95)
@@ -286,10 +414,49 @@ def check_editing(program, env, folder, backend):
         share = (cpu_seconds(process) - before) / 4
         assert process.poll() is None, "The window closed by itself"
         assert share < 0.05, f"A blinking caret used {share:.1%} of a processor"
-    finally:
-        process.kill()
-        process.wait()
     print(f"PASS: text editing on {backend}, and a blinking caret uses {share:.1%} of a processor")
+
+
+def check_desktop(program, env, folder, system, backend):
+    """Light and dark, a dialog for folders, work on another thread, and a click on the map."""
+    first, disk = folder / "first", folder / "disk"
+    sizes = {"videos/holiday": 6_000_000, "music/song": 2_000_000, "notes": 1_000_000}
+    for name, size in sizes.items():
+        (disk / name).parent.mkdir(parents=True, exist_ok=True)
+        with (disk / name).open("wb") as file:
+            file.truncate(size)
+    first.mkdir()
+    system.set_dark(True)
+    with reporting(program, env, folder, str(first)) as (process, shows):
+        user = (WindowsUser if WINDOWS else X11User)(env, "Bhoo desktop")
+        shows("scheme Dark")
+        shows("scanned 0 0")
+        system.set_dark(False)
+        shows("scheme Light")
+        time.sleep(0.5)
+        user.click(360, 45)
+        system.dialog(1)
+        system.choose(disk)
+        shows(f"chosen {disk}")
+        shows("scanned 3 5")
+        # Two thirds of the map, which begins on the left, are the videos.
+        user.click(150, 250)
+        shows(f"opened {disk / 'videos'}")
+        shows("scanned 1 1")
+        user.click(360, 45)
+        system.dialog(2)
+        system.cancel()
+        shows("cancelled")
+        system.set_dark(True)
+        shows("scheme Dark")
+        time.sleep(1)  # The colors fade.
+        before = cpu_seconds(process)
+        time.sleep(4)
+        share = (cpu_seconds(process) - before) / 4
+        assert process.poll() is None, "The window closed by itself"
+        assert share < 0.02, f"Listening for changes used {share:.1%} of a processor"
+    print(f"PASS: light and dark, a folder dialog, background work and a map on {backend}, "
+          f"and {share:.1%} of a processor afterwards")
 
 
 def main():
@@ -301,10 +468,12 @@ def main():
         for folder in {program.parent for program in programs.values()}:
             for name in ("libEGL.dll", "libGLESv2.dll"):
                 shutil.copy2(Path(angle) / name, folder / name)
-    with display() as server, tempfile.TemporaryDirectory(prefix="bhoo-desktop-") as directory:
+    with (display() as server, tempfile.TemporaryDirectory(prefix="bhoo-desktop-") as directory,
+          contextlib.ExitStack() as running):
         folder = Path(directory)
         capture = folder / "frame.ppm"
-        env = dict(os.environ, **server)
+        system = running.enter_context(desktop(folder))
+        env = dict(os.environ, **server, **system.env)
         env.pop("WAYLAND_DISPLAY", None)
         env.pop("WAYLAND_SOCKET", None)
         # A Windows desktop has one scale for every program.
@@ -318,6 +487,7 @@ def main():
         check_pace(programs["launcher"], env, folder)
         check_idle(programs["launcher"], env)
         check_editing(programs["text_edit"], env, folder, backend)
+        check_desktop(programs["desktop_basics"], env, folder, system, backend)
 
 
 if __name__ == "__main__":

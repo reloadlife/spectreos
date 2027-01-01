@@ -3,8 +3,8 @@
 //! frame timing.
 pub use crate::platform::gles::BackgroundOptions;
 use crate::{
-    DrawCommand, Editing, Frame, Input, Key as UiKey, KeyInput, MotionPreference, PointerKind,
-    PointerShape, Rect, TextEditCommand, Ui,
+    ColorScheme, DrawCommand, Editing, Frame, Input, Key as UiKey, KeyInput, MotionPreference,
+    PointerKind, PointerShape, Rect, TextEditCommand, Ui, Waker,
     platform::{
         clipboard::Clipboard,
         context::{self, Opened, nonzero},
@@ -23,15 +23,16 @@ use std::{
     collections::VecDeque,
     error::Error,
     path::PathBuf,
+    sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalPosition, LogicalSize},
     event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     keyboard::{Key, ModifiersState, NamedKey},
-    window::{CursorIcon, ImePurpose, Window, WindowAttributes, WindowId},
+    window::{CursorIcon, ImePurpose, Theme, Window, WindowAttributes, WindowId},
 };
 
 #[cfg(not(any(target_os = "linux", feature = "desktop")))]
@@ -43,6 +44,9 @@ const SESSION_SETTINGS: bool = cfg!(target_os = "linux");
 const SESSION_CHECK: Duration = Duration::from_secs(1);
 /// How often a window that is drawing looks at which display it is on.
 const DISPLAY_CHECK: Duration = Duration::from_secs(1);
+/// How long the first frame waits to hear whether the system is light or dark.
+#[cfg(all(feature = "desktop", target_os = "linux"))]
+const SCHEME_WAIT: Duration = Duration::from_millis(150);
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -129,6 +133,7 @@ pub fn run_with_background(
     }
     let event_loop = event_loop()?;
     event_loop.set_control_flow(ControlFlow::Wait);
+    let waker = waker(event_loop.create_proxy());
     let motion = overrides.apply_motion(options.motion);
     let ripple_style = options.ripple_style;
     let profiler = Profiler::from_env(&overrides);
@@ -140,7 +145,10 @@ pub fn run_with_background(
         script,
         fragment,
         build,
+        #[cfg(all(feature = "desktop", target_os = "linux"))]
+        system_scheme: super::color_scheme::follow(waker.clone()),
         ui: Ui {
+            waker,
             motion_preference: motion,
             ripple_style,
             ..Ui::default()
@@ -161,6 +169,7 @@ pub fn run_with_background(
         editing: None,
         pointer_shape: PointerShape::Default,
         refocus: None,
+        drawn_scheme: None,
         occluded: false,
         pending_resize_ns: None,
         pending_wake_deadline_ns: None,
@@ -202,6 +211,24 @@ fn event_loop() -> Result<EventLoop<()>> {
     {
         use winit::platform::wayland::EventLoopBuilderExtWayland;
         Ok(EventLoop::builder().with_wayland().build()?)
+    }
+}
+
+/// Wakes the event loop from any thread.
+fn waker(proxy: EventLoopProxy<()>) -> Waker {
+    // On Windows only one thread at a time may use it.
+    let proxy = Mutex::new(proxy);
+    Waker::new(move || {
+        let proxy = proxy.lock().unwrap_or_else(PoisonError::into_inner);
+        // After the window has closed there is nothing to wake.
+        let _ = proxy.send_event(());
+    })
+}
+
+fn color_scheme(theme: Theme) -> ColorScheme {
+    match theme {
+        Theme::Light => ColorScheme::Light,
+        Theme::Dark => ColorScheme::Dark,
     }
 }
 
@@ -524,6 +551,10 @@ struct App<F> {
     pointer_shape: PointerShape,
     /// The text field that had the keyboard when the window lost it.
     refocus: Option<u64>,
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    system_scheme: crate::Background<Option<ColorScheme>>,
+    /// What the window's title bar was last told to look like.
+    drawn_scheme: Option<ColorScheme>,
     occluded: bool,
     pending_resize_ns: Option<u64>,
     pending_wake_deadline_ns: Option<u64>,
@@ -569,6 +600,28 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> App<F> {
                 PointerShape::Default => CursorIcon::Default,
                 PointerShape::Text => CursorIcon::Text,
             });
+        }
+    }
+
+    /// Show the file dialogs the frame asked for, and make the title bar fit its colors.
+    fn follow_frame(&mut self) {
+        let Some(graphics) = &self.graphics else {
+            return;
+        };
+        for request in self.ui.take_file_dialogs() {
+            #[cfg(feature = "desktop")]
+            super::file_dialog::show(request, &graphics.window);
+            // Without a dialog, letting go of it tells the app that nothing was chosen.
+            #[cfg(not(feature = "desktop"))]
+            drop(request);
+        }
+        let drawn = self.ui.drawn_color_scheme();
+        if drawn != self.drawn_scheme {
+            self.drawn_scheme = drawn;
+            graphics.window.set_theme(drawn.map(|scheme| match scheme {
+                ColorScheme::Light => Theme::Light,
+                ColorScheme::Dark => Theme::Dark,
+            }));
         }
     }
 
@@ -648,6 +701,10 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> App<F> {
             width: logical.width,
             height: logical.height,
         });
+        #[cfg(all(feature = "desktop", target_os = "linux"))]
+        while let Some(scheme) = self.system_scheme.take() {
+            self.ui.color_scheme = scheme;
+        }
         let previous_focus = self.ui.focused();
         let mut requested = None;
         let mut active_bounds = None;
@@ -703,6 +760,7 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> App<F> {
             self.ime_field = None;
         }
         self.follow_editing();
+        self.follow_frame();
         let Some(graphics) = self.graphics.as_mut() else {
             return Ok(());
         };
@@ -820,12 +878,25 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                 if self.options.password_ime {
                     graphics.window.set_ime_purpose(ImePurpose::Password);
                 }
+                // Linux says nothing here. There the desktop's own setting is used.
+                if let Some(theme) = graphics.window.theme() {
+                    self.ui.color_scheme = Some(color_scheme(theme));
+                }
+                #[cfg(all(feature = "desktop", target_os = "linux"))]
+                self.system_scheme.wait(Instant::now() + SCHEME_WAIT);
                 #[cfg(windows)]
                 graphics.window.set_visible(true);
                 graphics.window.request_redraw();
                 self.graphics = Some(graphics);
             }
             Err(error) => self.fail(event_loop, error),
+        }
+    }
+
+    /// Something on another thread has news for the view.
+    fn user_event(&mut self, _: &ActiveEventLoop, (): ()) {
+        if let Some(graphics) = &self.graphics {
+            request_frame(&mut self.pacer, &graphics.window);
         }
     }
 
@@ -1144,6 +1215,12 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                 self.input.cancel();
                 request_frame(&mut self.pacer, &graphics.window);
             }
+            WindowEvent::ThemeChanged(theme) => {
+                self.ui.color_scheme = Some(color_scheme(theme));
+                // Windows has just given the title bar the system's colors.
+                self.drawn_scheme = None;
+                request_frame(&mut self.pacer, &graphics.window);
+            }
             WindowEvent::Occluded(occluded) => {
                 if occluded {
                     self.hide();
@@ -1188,6 +1265,8 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                 request_frame(&mut self.pacer, &graphics.window);
             }
             WindowEvent::Focused(true) => {
+                // Windows takes the title bar's colors back when its settings change.
+                self.drawn_scheme = None;
                 self.input.events.push_back(Queued {
                     input: Input {
                         pointer: self.input.pointer,

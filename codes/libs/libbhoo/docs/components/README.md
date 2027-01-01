@@ -92,6 +92,7 @@ Treat the individual files as initial design contracts, not complete API designs
 - [Sort header](sort-header.md)
 - [Paginator](paginator.md)
 - [Tree](tree.md)
+- [Treemap](treemap.md)
 - [Stepper](stepper.md)
 - [Grid list / image list](grid-list-image-list.md)
 - [Avatar](avatar.md)

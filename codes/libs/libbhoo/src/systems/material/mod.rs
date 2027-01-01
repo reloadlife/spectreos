@@ -64,6 +64,7 @@ mod toolbar;
 mod tooltip;
 mod transitions;
 mod tree;
+mod treemap;
 mod window_frame;
 
 pub use alert::{AlertOptions, AlertSeverity, AlertVariant};
@@ -137,6 +138,7 @@ pub use transitions::{
     container_transform_rect,
 };
 pub use tree::{TreeItem, TreeState};
+pub use treemap::{TreemapResponse, TreemapTile, treemap_layout};
 pub use window_frame::{WindowFrameAction, WindowFrameOptions, WindowFrameState};
 
 impl Frame<'_> {
