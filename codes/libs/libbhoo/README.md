@@ -95,7 +95,7 @@ Read the technical documentation under [docs/](docs/README.md), including:
 - [Component Catalog](docs/components/README.md) — per-family specifications, tokens, and motion records.
 - [Goal & Review Workflow](docs/goal.md) — overall Android UI and Material Design 3 parity goal.
 
-On Wayland this is an ordinary toplevel, not yet a layer-shell launcher surface. Text currently uses individual glyph advances: Persian/Arabic shaping, bidi, font fallback, native text editing, and IME remain future work. Native screen-reader integration, full widget variants, atlas paging/eviction, and partial repainting remain ongoing. A full atlas produces an error rather than silently corrupting text.
+On Wayland this is an ordinary toplevel, not yet a layer-shell launcher surface. Text is shaped with font fallback in both directions, and [text fields](docs/components/text-field.md#editable-text) can be edited with selection, clipboard, undo and input methods. SpectreOS apps do not use these fields yet. Native screen-reader integration, full widget variants, atlas paging/eviction, and partial repainting remain ongoing. A full atlas produces an error rather than silently corrupting text.
 
 ## Validation
 
@@ -113,7 +113,7 @@ python3 tools/test-bhoo-wayland.py
 
 It starts isolated Weston sessions at 1× and 2× scale and checks launcher/gallery framebuffer pixels, disabled fill, text and clipping, including the gallery with reduced motion. It uses Mesa software rendering for repeatability; it is not a hardware performance benchmark.
 
-For the `desktop` feature, run this on Linux with Xvfb installed, or on Windows:
+For the `desktop` feature, run this on Linux with Xvfb, xdotool and xclip installed, or on Windows:
 
 ```sh
 python3 tools/test-bhoo-desktop.py

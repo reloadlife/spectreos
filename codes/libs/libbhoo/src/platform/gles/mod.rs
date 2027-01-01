@@ -157,6 +157,8 @@ pub struct Renderer {
     color_glyphs: FastHashMap<u64, Glyph>,
     glyph_l1: Box<[(u64, Glyph); GLYPH_L1_SIZE]>,
     shape_cache: ShapeCache,
+    /// Changes when other fonts are in use.
+    font_generation: u32,
     shaper_buf: harfrust::Buffer,
     zeno_scratch: zeno::Scratch,
     zeno_pen_cmds: Vec<zeno::Command>,
@@ -437,6 +439,7 @@ impl Renderer {
                 color_glyphs: FastHashMap::default(),
                 glyph_l1: Box::new([(GLYPH_L1_EMPTY, Glyph::EMPTY); GLYPH_L1_SIZE]),
                 shape_cache: ShapeCache::default(),
+                font_generation: 0,
                 shaper_buf: harfrust::Buffer::new(),
                 zeno_scratch: zeno::Scratch::new(),
                 zeno_pen_cmds: Vec::with_capacity(64),
@@ -465,6 +468,7 @@ impl Renderer {
         if !self.fonts.set_emoji_font(path) {
             return false;
         }
+        self.font_generation = self.font_generation.wrapping_add(1);
         self.shape_cache.clear();
         if !self.color_glyphs.is_empty() {
             self.color_glyphs.clear();

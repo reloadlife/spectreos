@@ -55,6 +55,7 @@ mod split_pane;
 mod stepper;
 mod switch;
 mod tabs;
+mod text_edit;
 mod text_field;
 mod tile;
 mod time_picker;
@@ -118,6 +119,7 @@ pub use stepper::StepperState;
 pub use switch::SwitchIconMode;
 pub(crate) use switch::{SwitchLayout, switch_widths};
 pub use tabs::{TabItem, TabOptions, TabStyle};
+pub use text_edit::{TextEditOptions, TextEditResponse, TextFieldStyle};
 pub use text_field::FieldAffordance;
 pub use tile::ActionTileOptions;
 pub use time_picker::{

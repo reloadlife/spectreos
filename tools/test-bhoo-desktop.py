@@ -3,13 +3,15 @@
 
 Builds the examples with the `desktop` feature, checks the pixels they draw, and checks that an
 endless animation does not draw more often than a display can show and an untouched window rests.
+Then it types into text fields, with real keys, clicks and the system clipboard.
 
-Requires cargo and a font (see BHOO_FONT). On Linux also Xvfb and an EGL/GLES implementation. On
-Windows, set BHOO_ANGLE to a folder with libEGL.dll and libGLESv2.dll to draw with ANGLE, which
-also works without a graphics card. Uses only Python's standard library and does not alter the
-desktop session.
+Requires cargo and a font (see BHOO_FONT). On Linux also Xvfb, xdotool, xclip and an EGL/GLES
+implementation. On Windows, set BHOO_ANGLE to a folder with libEGL.dll and libGLESv2.dll to draw with ANGLE, which
+also works without a graphics card. Uses only Python's standard library. On Windows it moves the
+pointer and replaces the clipboard of the running desktop.
 """
 import contextlib
+import ctypes
 import importlib.util
 import json
 import os
@@ -30,7 +32,7 @@ WINDOWS = sys.platform == "win32"
 
 def build():
     """Build each example once and return where cargo put it."""
-    names = dict.fromkeys(name for name, _ in EXAMPLES)
+    names = dict.fromkeys([*(name for name, _ in EXAMPLES), "text_edit"])
     command = ["cargo", "build", "--locked", "--features", "desktop", "--message-format=json"]
     command += [part for name in names for part in ("--example", name)]
     output = subprocess.run(command, cwd=CRATE, check=True, stdout=subprocess.PIPE, text=True)
@@ -50,6 +52,9 @@ def display():
         return
     if not shutil.which("Xvfb"):
         raise SystemExit("Xvfb is required for this smoke test")
+    for tool in ("xdotool", "xclip"):
+        if not shutil.which(tool):
+            raise SystemExit(f"{tool} is required for this smoke test")
     read, write = os.pipe()
     server = subprocess.Popen(
         ["Xvfb", "-displayfd", str(write), "-screen", "0", "2000x1600x24", "-nolisten", "tcp"],
@@ -90,7 +95,6 @@ def cpu_seconds(process):
     if not WINDOWS:
         fields = Path(f"/proc/{process.pid}/stat").read_text().rsplit(")", 1)[1].split()
         return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
-    import ctypes
     from ctypes import wintypes
     created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
     if not ctypes.windll.kernel32.GetProcessTimes(
@@ -113,6 +117,179 @@ def check_idle(program, env):
         process.wait()
     assert share < 0.02, f"An untouched window used {share:.1%} of a processor"
     print(f"PASS: an untouched window uses {share:.1%} of a processor")
+
+
+class X11User:
+    """Somebody at the keyboard and mouse of our own X server."""
+
+    def __init__(self, env, title):
+        self.env = env
+        self.window = self.run("search", "--sync", "--name", title).split()[0]
+        self.run("windowfocus", "--sync", self.window)
+
+    def run(self, *arguments):
+        return subprocess.run(["xdotool", *arguments], env=self.env, check=True, timeout=20,
+                              stdout=subprocess.PIPE, text=True).stdout
+
+    def click(self, x, y):
+        self.run("mousemove", "--window", self.window, str(x), str(y), "click", "1")
+
+    def type(self, text):
+        self.run("type", "--delay", "15", text)
+
+    def press(self, *keys):
+        self.run("key", "+".join(keys))
+
+    def copied(self):
+        result = subprocess.run(["xclip", "-o", "-selection", "clipboard"], env=self.env,
+                                timeout=10, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        return result.stdout.decode()
+
+    def copy(self, text):
+        # xclip stays behind to hand the text out, so it must not hold on to our output.
+        subprocess.run(["xclip", "-i", "-selection", "clipboard"], env=self.env, check=True,
+                       timeout=10, input=text.encode(), stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+
+
+class WindowsUser:
+    """Somebody at the keyboard and mouse of the running Windows desktop."""
+
+    KEYS = {"ctrl": 0x11, "shift": 0x10, "Return": 0x0D, "Left": 0x25, "End": 0x23}
+    EXTENDED, UP = 1, 2
+    UNICODE_TEXT, MOVABLE = 13, 2
+
+    def __init__(self, env, title):
+        from ctypes import wintypes
+        self.user, self.kernel = ctypes.windll.user32, ctypes.windll.kernel32
+        self.user.FindWindowW.restype = wintypes.HWND
+        self.user.GetClipboardData.restype = wintypes.HANDLE
+        self.user.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+        self.kernel.GlobalAlloc.restype = wintypes.HGLOBAL
+        self.kernel.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+        self.kernel.GlobalLock.restype = wintypes.LPVOID
+        self.kernel.GlobalLock.argtypes = self.kernel.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+        self.point = wintypes.POINT
+        self.window = wait_for(lambda: self.user.FindWindowW(None, title), "the window")
+        self.user.SetForegroundWindow(wintypes.HWND(self.window))
+
+    def click(self, x, y):
+        from ctypes import wintypes
+        place = self.point(x, y)
+        self.user.ClientToScreen(wintypes.HWND(self.window), ctypes.byref(place))
+        self.user.SetCursorPos(place.x, place.y)
+        time.sleep(0.1)
+        for button in (2, 4):  # Left button down and up.
+            self.user.mouse_event(button, 0, 0, 0, 0)
+
+    def key(self, code, up=False):
+        flags = (self.EXTENDED if 0x21 <= code <= 0x2E else 0) | (self.UP if up else 0)
+        self.user.keybd_event(code, self.user.MapVirtualKeyW(code, 0), flags, 0)
+        time.sleep(0.015)
+
+    def type(self, text):
+        for letter in text:
+            self.press(letter)
+
+    def press(self, *keys):
+        codes = [self.KEYS.get(key) or ord(key.upper()) for key in keys]
+        for code in codes:
+            self.key(code)
+        for code in reversed(codes):
+            self.key(code, up=True)
+
+    @contextlib.contextmanager
+    def clipboard(self):
+        wait_for(lambda: self.user.OpenClipboard(None), "the clipboard")
+        try:
+            yield
+        finally:
+            self.user.CloseClipboard()
+
+    def copied(self):
+        with self.clipboard():
+            handle = self.user.GetClipboardData(self.UNICODE_TEXT)
+            if not handle:
+                return ""
+            text = ctypes.wstring_at(self.kernel.GlobalLock(handle))
+            self.kernel.GlobalUnlock(handle)
+            return text
+
+    def copy(self, text):
+        data = text.encode("utf-16-le") + b"\0\0"
+        handle = self.kernel.GlobalAlloc(self.MOVABLE, len(data))
+        ctypes.memmove(self.kernel.GlobalLock(handle), data, len(data))
+        self.kernel.GlobalUnlock(handle)
+        with self.clipboard():
+            self.user.EmptyClipboard()
+            if not self.user.SetClipboardData(self.UNICODE_TEXT, handle):
+                raise ctypes.WinError()
+
+
+def wait_for(ready, what, seconds=10):
+    """The first true answer. Fails when there is none in time."""
+    end = time.monotonic() + seconds
+    while True:
+        answer = ready()
+        if answer:
+            return answer
+        assert time.monotonic() < end, f"Waited {seconds} seconds for {what}"
+        time.sleep(0.05)
+
+
+def check_editing(program, env, folder, backend):
+    """Typing, moving, copying, pasting and undoing, and a quiet window afterwards."""
+    report = folder / "report.txt"
+    with report.open("wb") as output:
+        process = subprocess.Popen([program, "--report"], env=env, stdout=output)
+
+    def shows(line):
+        def last():
+            lines = report.read_text(encoding="utf-8").splitlines()
+            lines = [text for text in lines if text.split(" ")[0] == line.split(" ")[0]]
+            return bool(lines) and lines[-1] == line
+        try:
+            wait_for(last, line)
+        except AssertionError as error:
+            raise AssertionError(f"{error}. It printed:\n{report.read_text(encoding='utf-8')}")
+
+    try:
+        user = (WindowsUser if WINDOWS else X11User)(env, "Bhoo text")
+        time.sleep(1)
+        user.click(200, 95)
+        time.sleep(0.3)
+        user.type("one two")
+        user.press("ctrl", "Left")
+        user.type("and ")
+        shows('name "one and two"')
+        user.press("ctrl", "shift", "Left")
+        user.press("ctrl", "c")
+        wait_for(lambda: user.copied() == "and ", "the copied word")
+        user.copy("سلام")
+        user.press("End")
+        user.press("ctrl", "v")
+        shows('name "one and twoسلام"')
+        user.press("ctrl", "z")
+        shows('name "one and two"')
+        user.press("Return")
+        shows('submitted "one and two"')
+        user.click(200, 170)
+        time.sleep(0.3)
+        user.type("secret")
+        shows('password "secret"')
+        user.press("ctrl", "a")
+        user.press("ctrl", "c")
+        time.sleep(0.5)
+        assert user.copied() == "سلام", "A password was copied"
+        before = cpu_seconds(process)
+        time.sleep(4)
+        share = (cpu_seconds(process) - before) / 4
+        assert process.poll() is None, "The window closed by itself"
+        assert share < 0.05, f"A blinking caret used {share:.1%} of a processor"
+    finally:
+        process.kill()
+        process.wait()
+    print(f"PASS: text editing on {backend}, and a blinking caret uses {share:.1%} of a processor")
 
 
 def main():
@@ -140,6 +317,7 @@ def main():
                 check_capture(capture, scale, example, backend)
         check_pace(programs["launcher"], env, folder)
         check_idle(programs["launcher"], env)
+        check_editing(programs["text_edit"], env, folder, backend)
 
 
 if __name__ == "__main__":
