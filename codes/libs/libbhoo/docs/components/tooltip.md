@@ -92,6 +92,7 @@ The snapshots omit dependencies, tests, assets and build configuration, so they 
 ## Native M3 Plain/Rich Tooltip and Android XML support (Wave 14A / Wave 14B)
 
 - **Native M3 Plain Tooltip token alignment (Wave 14B, [`widgets.rs`](../../src/systems/material/mod.rs)):** `Frame::tooltip` now uses M3 `theme.inverse_surface` background, `theme.inverse_on_surface` text, and `4dp` corner radius.
+- **Width:** a plain tooltip is as wide as its text, and stays on one line. Text wider than the window is cut off, so keep it short.
 - **Native M3 `Frame::rich_tooltip` (Wave 14B, [`widgets.rs`](../../src/systems/material/mod.rs)):** `Frame::rich_tooltip(id, anchor, subhead, body, action_label) -> bool` schedules the `0.5s` hover reveal wakeup (`next_wakeup`), renders a `12dp`-rounded `surface_low` surface with a 3-layer level-2 elevation shadow, `14sp` bold (`weight >= 700`) subhead, `14sp` regular body, and an optional interactive `primary`-colored action button (preserving hover while the pointer moves onto the tooltip surface, returning `true` on action click, exposing `Role::Tooltip`, and dismissing on `Escape`).
 - **Android XML `android:tooltipText` (`RULE_TOOLTIP_TEXT = 258`) (Wave 13A / Wave 14A, [`android_xml.rs`](../../src/systems/android/xml/mod.rs)):** Attaches plain tooltip reveal (`0.5s` hover delay via `next_wakeup`, immediate reveal on keyboard `Tab` focus including non-clickable views like `TextView`, `Role::Tooltip` semantics, and `Escape` suppression) to any XML view carrying `RULE_TOOLTIP_TEXT = 258`.
 - **Validation:**

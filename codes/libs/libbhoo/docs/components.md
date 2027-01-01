@@ -167,6 +167,7 @@ The following are Bhoo proposals driven by the launcher and desktop environment.
 | Proposed family | Why SpectreOS needs it | Priority |
 | --- | --- | --- |
 | [Virtualized list](components/virtualized-list.md) | Large application/result collections without building hidden rows | P0 |
+| [Pick list](components/pick-list.md) | Selecting and opening rows with mouse and keyboard, as in a file manager | P0 |
 | [Virtualized grid](components/virtualized-grid.md) | Application icon grid and other large tile collections | P1 |
 | [Scroll area / viewport](components/scroll-area-viewport.md) | Clipping, scrolling, nested wheel behavior, visibility reporting | P0 |
 | [Popover](components/popover.md) | Anchored custom content beyond a menu or tooltip | P0 |

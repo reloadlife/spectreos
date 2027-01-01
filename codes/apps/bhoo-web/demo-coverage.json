@@ -343,6 +343,10 @@
     "demonstrates": "Adapter-backed stack with swipes, selection, click and manual previous/next.",
     "remaining": "Android slider transforms, velocity, remote adapters, lifecycle and device parity."
   },
+  "pick-list": {
+    "demonstrates": "100,000 rows with selection, opening by double click or Enter, arrow keys, Page Up, Page Down, Home, End, and a scrollbar.",
+    "remaining": "Selecting several rows, typing to find a row, rows of different heights, and a node for each row in the accessibility tree."
+  },
   "treemap": {
     "demonstrates": "A disk's folders by size, with opening, going back, arrow keys and free space that can't be chosen.",
     "remaining": "Nested levels in one map, animated changes of level, and a comparison with other toolkits."

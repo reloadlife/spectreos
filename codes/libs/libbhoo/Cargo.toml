@@ -99,6 +99,10 @@ name = "desktop_basics"
 required-features = ["wayland"]
 
 [[example]]
+name = "file_list"
+required-features = ["wayland"]
+
+[[example]]
 name = "checkbox_native"
 required-features = ["wayland"]
 

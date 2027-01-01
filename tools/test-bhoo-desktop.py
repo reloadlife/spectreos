@@ -34,7 +34,7 @@ WINDOWS = sys.platform == "win32"
 
 def build():
     """Build each example once and return where cargo put it."""
-    names = dict.fromkeys([*(name for name, _ in EXAMPLES), "text_edit", "desktop_basics"])
+    names = dict.fromkeys([*(name for name, _ in EXAMPLES), "text_edit", "desktop_basics", "file_list"])
     command = ["cargo", "build", "--locked", "--features", "desktop", "--message-format=json"]
     command += [part for name in names for part in ("--example", name)]
     output = subprocess.run(command, cwd=CRATE, check=True, stdout=subprocess.PIPE, text=True)
@@ -250,12 +250,32 @@ def cpu_seconds(process):
     if not WINDOWS:
         fields = Path(f"/proc/{process.pid}/stat").read_text().rsplit(")", 1)[1].split()
         return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+    import winreg
     from ctypes import wintypes
-    created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
-    if not ctypes.windll.kernel32.GetProcessTimes(
-            wintypes.HANDLE(int(process._handle)), *map(ctypes.byref, (created, exited, kernel, user))):
+    # Not GetProcessTimes: that counts whole clock ticks of 16 ms, for whoever runs when one comes.
+    # Short work, such as drawing a caret, is then nothing or several times what it was.
+    cycles = ctypes.c_uint64()
+    if not ctypes.windll.kernel32.QueryProcessCycleTime(
+            wintypes.HANDLE(int(process._handle)), ctypes.byref(cycles)):
         raise ctypes.WinError()
-    return sum((time.dwHighDateTime << 32) + time.dwLowDateTime for time in (kernel, user)) / 1e7
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                        r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as processor:
+        return cycles.value / (winreg.QueryValueEx(processor, "~MHz")[0] * 1e6)
+
+
+def check_meter():
+    """The limits below mean something only if a busy program isn't measured as an idle one."""
+    process = subprocess.Popen([sys.executable, "-c", "while True: pass"])
+    try:
+        time.sleep(0.5)
+        before, start = cpu_seconds(process), time.monotonic()
+        time.sleep(1)
+        share = (cpu_seconds(process) - before) / (time.monotonic() - start)
+    finally:
+        process.kill()
+        process.wait()
+    assert share > 0.4, f"A program that never rests was measured at {share:.1%} of a processor"
+    print(f"PASS: a program that never rests is measured at {share:.0%} of a processor")
 
 
 def check_idle(program, env):
@@ -311,7 +331,7 @@ class WindowsUser:
     """Somebody at the keyboard and mouse of the running Windows desktop."""
 
     KEYS = {"ctrl": 0x11, "shift": 0x10, "Return": 0x0D, "Left": 0x25, "End": 0x23,
-            "Escape": 0x1B}
+            "Home": 0x24, "Escape": 0x1B, "BackSpace": 0x08}
     EXTENDED, UP = 1, 2
     UNICODE_TEXT, MOVABLE = 13, 2
 
@@ -498,6 +518,37 @@ def check_desktop(program, env, folder, system, backend):
           f"and {share:.1%} of a processor afterwards")
 
 
+def check_list(program, env, folder, backend):
+    """Selecting and opening rows with mouse and keyboard, copying, and a window Escape leaves."""
+    files = folder / "files"
+    (files / "a folder" / "inside").mkdir(parents=True)
+    for number in range(40):
+        (files / f"file {number:02}").touch()
+    with reporting(program, env, folder, str(files)) as (process, shows):
+        user = (WindowsUser if WINDOWS else X11User)(env, "Bhoo files")
+        time.sleep(1)
+        user.click(200, 160)
+        shows("selected 2")
+        user.press("End")
+        shows("selected 40")
+        user.click(80, 35)
+        wait_for(lambda: user.copied() == str(files / "file 39"), "the copied path")
+        user.click(200, 88)
+        user.press("Home")
+        shows("selected 0")
+        user.press("Return")
+        shows(f"folder {files / 'a folder'}")
+        user.press("BackSpace")
+        shows(f"folder {files}")
+        user.click(200, 88)
+        user.click(200, 88)
+        shows(f"folder {files / 'a folder'}")
+        user.press("Escape")
+        time.sleep(0.5)
+        assert process.poll() is None, "Escape closed the window"
+    print(f"PASS: a list with mouse and keyboard, and an app's own fonts and icons on {backend}")
+
+
 def main():
     programs = build()
     backend = "Windows" if WINDOWS else "X11 + GLES"
@@ -525,9 +576,11 @@ def main():
                                env=scaled, check=True, timeout=60)
                 check_capture(capture, scale, example, backend)
         check_pace(programs["launcher"], env, folder)
+        check_meter()
         check_idle(programs["launcher"], env)
         check_editing(programs["text_edit"], env, folder, backend)
         check_desktop(programs["desktop_basics"], env, folder, system, backend)
+        check_list(programs["file_list"], env, folder, backend)
 
 
 if __name__ == "__main__":

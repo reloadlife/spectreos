@@ -1,5 +1,5 @@
 use super::{Renderer, Result, system_fonts, system_fonts::Family};
-use crate::{FontFamily, TextStyle, fast_hash::FastHashMap};
+use crate::{AppFonts, FontFamily, TextStyle, fast_hash::FastHashMap};
 use harfrust::{Buffer, Direction, Font as HbFont, ShapeOptions, ShaperFont, shape};
 use skrifa::{
     FontRef, MetadataProvider,
@@ -93,6 +93,7 @@ pub(super) enum FontBytes {
     Mmap { ptr: *const u8, len: usize },
     #[cfg(windows)]
     Mapped(super::system_fonts::MappedFile),
+    Static(&'static [u8]),
     Owned(Vec<u8>),
 }
 
@@ -107,6 +108,7 @@ impl AsRef<[u8]> for FontBytes {
             Self::Mmap { ptr, len } => unsafe { std::slice::from_raw_parts(*ptr, *len) },
             #[cfg(windows)]
             Self::Mapped(file) => file.bytes(),
+            Self::Static(bytes) => bytes,
             Self::Owned(v) => v.as_slice(),
         }
     }
@@ -652,7 +654,32 @@ impl FontSet {
         let bytes = FontBytes::load(primary_path)
             .map_err(|e| format!("Font {}: {e}", primary_path.display()))?;
         let primary = FontFace::from_font_bytes(bytes, 0).ok_or("Invalid primary font")?;
+        Self::around(primary, primary_path)
+    }
 
+    /// The app's own fonts for its text, and the system's for everything else.
+    pub(super) fn from_app(fonts: &AppFonts) -> Result<Self> {
+        let face = |bytes| {
+            FontFace::from_font_bytes(FontBytes::Static(bytes), 0).ok_or("Invalid font in the app")
+        };
+        let mut set = Self::around(face(fonts.regular)?, Path::new(""))?;
+        let mut add = |bytes: Option<&'static [u8]>| -> Result<Option<u16>> {
+            let Some(bytes) = bytes else { return Ok(None) };
+            set.faces.push(FontSlot::eager(face(bytes)?));
+            Ok(Some(set.faces.len() as u16 - 1))
+        };
+        let (medium, bold) = (add(fonts.medium)?, add(fonts.bold)?);
+        // Styles the app has no font for are made from these, not taken from another family.
+        set.sans = FamilyFaces {
+            regular: Some(0),
+            medium,
+            bold,
+            ..FamilyFaces::default()
+        };
+        Ok(set)
+    }
+
+    fn around(primary: FontFace, primary_path: &Path) -> Result<Self> {
         let mut faces: Vec<FontSlot> = vec![FontSlot::eager(primary)];
         let mut dirs: Vec<PathBuf> = Vec::new();
         if let Some(parent) = primary_path.parent()
@@ -1587,6 +1614,9 @@ impl Renderer {
             metrics.medium = metrics.normal;
         } else {
             fill_ascii(med, &mut metrics.medium);
+        }
+        if let Some(bold) = self.fonts.sans.bold.filter(|bold| *bold != med_id) {
+            fill_ascii(self.fonts.face(bold), metrics.bold.insert([0.5; 95]));
         }
         metrics.set_family_advance(0, '•' as u32, measure_one(reg, '•'), measure_one(med, '•'));
         for (family, advances) in [(1, &mut metrics.serif), (2, &mut metrics.monospace)] {

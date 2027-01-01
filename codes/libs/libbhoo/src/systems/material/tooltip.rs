@@ -164,8 +164,14 @@ impl Frame<'_> {
         if alpha <= 0.001 {
             return;
         }
-        let width = (text.chars().count() as f32 * 10.0 + 24.0)
-            .min(300.0)
+        let style = TextStyle {
+            size: 12.0,
+            padding: 8.0,
+            letter_spacing: 0.4,
+            ..TextStyle::default()
+        };
+        let width = (self.text_width(text, style) + style.padding * 2.0 + 2.0)
+            .ceil()
             .min(self.bounds.width.max(0.0));
         let x = response
             .bounds
@@ -190,12 +196,7 @@ impl Frame<'_> {
             bounds: b,
             text: Arc::clone(&label),
             color: t.inverse_on_surface.opacity(alpha),
-            style: TextStyle {
-                size: 12.0,
-                padding: 8.0,
-                letter_spacing: 0.4,
-                ..TextStyle::default()
-            },
+            style,
         });
         if show {
             self.semantic(

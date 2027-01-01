@@ -317,6 +317,7 @@ pub struct Gallery {
     snackbar_host: bhoo::snackbar::Host,
     snackbar_presentation: bhoo::snackbar::Presentation,
     snackbar_sequence: u64,
+    pick_list: PickListState,
     pub edit: Vec<u8>,
     selected: usize,
     rating: usize,
@@ -406,6 +407,7 @@ impl Default for Gallery {
             snackbar_host: bhoo::snackbar::Host::default(),
             snackbar_presentation: bhoo::snackbar::Presentation::default(),
             snackbar_sequence: 0,
+            pick_list: PickListState::default(),
             edit: vec![0; 2048],
             selected: 0,
             rating: 2,
@@ -3491,6 +3493,40 @@ impl Gallery {
                 let items=[AvatarContent::Image(&image),AvatarContent::Initials("BH"),AvatarContent::Fallback,AvatarContent::Initials("DV"),AvatarContent::Initials("ER"),AvatarContent::Initials("FT")];
                 let counts=f.avatar_group_with_options(&items,AvatarGroupOptions{max:if limited{3}else{5},total:larger_total.then_some(10),overlap:if tighter{16.0}else{8.0},shape:if square{AvatarShape::Square}else{AvatarShape::Circle},rtl,..AvatarGroupOptions::default()});
                 f.label(format!("{} shown · {} more",counts.shown,counts.surplus));
+            }
+            "pick-list" => {
+                let list = PickList {
+                    label: "Files",
+                    height: 288.0,
+                    row_height: 36.0,
+                    count: 100_000,
+                };
+                let answer = f.pick_list(100, list, &mut self.pick_list, |f, row| {
+                    let theme = f.theme();
+                    let style = TextStyle {
+                        size: 14.0,
+                        weight: if row.selected { 600 } else { 400 },
+                        ..TextStyle::default()
+                    };
+                    let bounds = Rect {
+                        x: row.bounds.x + 12.0,
+                        width: row.bounds.width - 24.0,
+                        ..row.bounds
+                    };
+                    let name = format!("Photo {}", row.index + 1);
+                    f.styled_text(bounds, &name, theme.text, style);
+                });
+                if let Some(row) = answer.opened {
+                    self.notice = format!("Opened photo {}", row + 1);
+                } else if answer.changed {
+                    self.notice.clear();
+                }
+                let notice = match self.notice.as_str() {
+                    "" => "A double click or Enter opens. Try Page Down, End and Home.",
+                    notice => notice,
+                }
+                .to_owned();
+                f.label(&notice);
             }
             "treemap" => {
                 const DISK: [(&str, &str, f64); 7] = [

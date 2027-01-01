@@ -21,6 +21,17 @@ Define size, alignment, color and decorative/informative use; the action owner p
 
 Implemented API: `Frame::paint_material_icon(bounds, MaterialIcon::Palette, color)` paints a decorative official Google Material Symbol with a centered square design box. `Frame::material_icon_button(id, MaterialIcon::Add, "Add item", options)` adds button state, focus and a separate accessible action label. `MaterialIcon::ALL` and `name()` enumerate the 40 bundled symbols. The subset covers current gallery and app/messaging controls; it does not include the entire Google Fonts catalog. SVG originals, Apache-2.0 license and pinned upstream metadata are in `codes/libs/libbhoo/assets/material-symbols`. Geometry is shared by the native and WASM renderers; no font/network request is needed.
 
+### Icons of an app's own
+
+`Image::line_icon(svg)` turns an icon that is drawn with lines, such as Lucide's or Feather's, into an image that stays sharp at any size. Keep it, and paint it in any color:
+
+```rust
+let search = Image::line_icon(include_str!("icons/search.svg")).ok_or("broken icon")?;
+frame.paint_tinted_image(bounds, &search, ImageFit::Contain, 0.0, frame.theme().text);
+```
+
+It reads paths, circles, ellipses, rectangles, lines, polylines and polygons, with the `viewBox` and the `stroke-width` of the whole file. Lines get round ends; fills, groups with transforms, colors and styles of single elements are not read. The image takes 9 KB of memory. This is for native windows; the web demo has no such icons.
+
 ## Motion and animation
 
 Static by default; explicit icon morphs need compatible geometry or a simple crossfade.

@@ -12,6 +12,8 @@ mod desktop_tests;
 pub(crate) mod fast_hash;
 mod file_dialog;
 pub mod icons;
+#[cfg(feature = "gles")]
+mod line_icon;
 pub mod media;
 pub mod monet;
 pub mod motion;
@@ -28,7 +30,7 @@ mod text_layout;
 pub mod timing;
 
 pub use text::{
-    EmojiFontFormat, EmojiFontInfo, FontFamily, SystemFont, TextMetrics, TextStyle,
+    AppFonts, EmojiFontFormat, EmojiFontInfo, FontFamily, SystemFont, TextMetrics, TextStyle,
     inspect_emoji_font_bytes,
 };
 #[cfg(not(target_arch = "wasm32"))]
@@ -78,19 +80,20 @@ pub use systems::material::{
     FieldAffordance, FloatingPillSlot, FloatingToolbarExpansionScrollState, GridListItem,
     GridListOptions, ListState, MaterialIcon, MenuTypeaheadState, NavigationDestination,
     NavigationIcon, Options, OverlayDismissPolicy, OverlayKind, OverlaySection, OverlayState,
-    OverlayStyle, PageDirection, PageIndicatorOptions, PaginationOptions, RouteTransitionKind,
-    RouteTransitionState, ScaffoldAdaptiveOptions, ScaffoldOptions, ScaffoldSlots,
-    ScrollbarDragState, ScrollbarIndicatorState, ScrollbarOrientation, SearchOverlayState,
-    SelectState, SelectionDismiss, ShapeRotationState, SkeletonAnimation, SkeletonOptions,
-    SlideDirection, SliderExpressiveOptions, SortDirection, SplitButtonOptions, SplitButtonSize,
-    SplitPaneOptions, SplitPaneOrientation, StepperState, SwipeDismissState, SwitchIconMode,
-    TabItem, TabOptions, TabStyle, TableColumn, TableSortState, TextEditOptions, TextEditResponse,
-    TextFieldStyle, TimePickerMode, TimePickerOptions, TimePickerState, ToastOptions, ToastState,
-    ToolbarAction, ToolbarFabPosition, ToolbarFabSelection, ToolbarKind, ToolbarState,
-    TopAppBarMaterialAction, TopAppBarScrollBehavior, TopAppBarState, TopAppBarVariant, TreeItem,
-    TreeState, TreemapResponse, TreemapTile, WindowFrameAction, WindowFrameOptions,
-    WindowFrameState, container_transform_rect, hue_to_color, loading, month_days, progress,
-    pull_refresh, segmented_card_radii, snackbar, time_picker_label, time_picker_label_24h,
+    OverlayStyle, PageDirection, PageIndicatorOptions, PaginationOptions, PickList,
+    PickListResponse, PickListState, PickRow, RouteTransitionKind, RouteTransitionState,
+    ScaffoldAdaptiveOptions, ScaffoldOptions, ScaffoldSlots, ScrollbarDragState,
+    ScrollbarIndicatorState, ScrollbarOrientation, SearchOverlayState, SelectState,
+    SelectionDismiss, ShapeRotationState, SkeletonAnimation, SkeletonOptions, SlideDirection,
+    SliderExpressiveOptions, SortDirection, SplitButtonOptions, SplitButtonSize, SplitPaneOptions,
+    SplitPaneOrientation, StepperState, SwipeDismissState, SwitchIconMode, TabItem, TabOptions,
+    TabStyle, TableColumn, TableSortState, TextEditOptions, TextEditResponse, TextFieldStyle,
+    TimePickerMode, TimePickerOptions, TimePickerState, ToastOptions, ToastState, ToolbarAction,
+    ToolbarFabPosition, ToolbarFabSelection, ToolbarKind, ToolbarState, TopAppBarMaterialAction,
+    TopAppBarScrollBehavior, TopAppBarState, TopAppBarVariant, TreeItem, TreeState,
+    TreemapResponse, TreemapTile, WindowFrameAction, WindowFrameOptions, WindowFrameState,
+    container_transform_rect, hue_to_color, loading, month_days, progress, pull_refresh,
+    segmented_card_radii, snackbar, time_picker_label, time_picker_label_24h,
     time_picker_label_step, treemap_layout, weekday,
 };
 
@@ -810,6 +813,8 @@ pub enum PointerShape {
     Default,
     /// Over text that can be selected.
     Text,
+    /// Over something to click that doesn't look like a control.
+    Hand,
 }
 
 /// The text being edited, for the host's input method.
@@ -844,6 +849,8 @@ pub struct Ui {
     text_edits: Vec<TextEditCommand>,
     editing: Option<Editing>,
     copied: Option<String>,
+    /// The control and the part of it that was clicked last, and when.
+    last_click: Option<(u64, usize, f64)>,
     pointer_shape: PointerShape,
     active: Option<u64>,
     capture: Capture,
@@ -895,6 +902,7 @@ impl Default for Ui {
             text_edits: Vec::new(),
             editing: None,
             copied: None,
+            last_click: None,
             pointer_shape: PointerShape::Default,
             active: None,
             capture: Capture::Pointer,

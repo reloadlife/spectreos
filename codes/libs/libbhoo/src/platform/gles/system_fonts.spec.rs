@@ -77,3 +77,33 @@ fn any_regular_sans_font_is_better_than_none() {
     );
     assert_eq!(other_primary_font(&[]), None);
 }
+
+#[test]
+fn an_app_can_bring_its_own_fonts() {
+    use super::super::fonts::FontSet;
+    let broken = crate::AppFonts {
+        regular: b"not a font",
+        medium: None,
+        bold: None,
+    };
+    assert!(FontSet::from_app(&broken).is_err());
+    let Some(path) = super::super::fonts::find_default_primary_font() else {
+        return;
+    };
+    let regular: &'static [u8] = std::fs::read(path).unwrap().leak();
+    let fonts = crate::AppFonts {
+        regular,
+        medium: None,
+        bold: Some(regular),
+    };
+    let set = FontSet::from_app(&fonts).unwrap();
+    let chosen = |weight, italic| set.select(0, weight, italic);
+    assert_eq!(chosen(1, false), (0, false, false));
+    assert_eq!(chosen(2, false), (0, false, false));
+    // Its own bold face, and slanted letters made from the regular one.
+    let (bold, slanted, thickened) = chosen(3, false);
+    assert!(bold > 0 && !slanted && !thickened);
+    assert_eq!(chosen(1, true), (0, true, false));
+    // Another script still has a font to look in.
+    assert!(set.face(bold).has_char('a'));
+}

@@ -73,7 +73,7 @@ impl Node {
                 use std::hash::{Hash,Hasher};let mut hash=std::collections::hash_map::DefaultHasher::new();
                 list.revision().hash(&mut hash);count.hash(&mut hash);inner.width.to_bits().hash(&mut hash);divider.to_bits().hash(&mut hash);
                 for template in [templates.0,templates.1] {template.map(|t|(t.row as *const Node as usize,t.text_id)).hash(&mut hash);}
-                for advance in f.ui.text_metrics.normal.iter().chain(f.ui.text_metrics.medium.iter()){advance.to_bits().hash(&mut hash);}
+                for advance in f.ui.text_metrics.normal.iter().chain(f.ui.text_metrics.medium.iter()).chain(f.ui.text_metrics.bold.iter().flatten()){advance.to_bits().hash(&mut hash);}
                 if let Some(state)=row_state.as_ref(){hash_adapter_environment(&mut hash,state);}
                 let signature=hash.finish();let geometry=state.expandable_geometry.entry(key.clone()).or_insert_with(||std::sync::Arc::new(ListTextGeometry::new(signature,count,divider)));
                 if geometry.signature!=signature {*geometry=std::sync::Arc::new(ListTextGeometry::new(signature,count,divider));}

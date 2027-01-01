@@ -89,6 +89,10 @@ impl Frame<'_> {
             index += 1;
         });
     }
+    /// How many lines `paragraph` needs for this text, to leave room for it.
+    pub fn paragraph_lines(&self, text: &str, width: f32, style: TextStyle) -> usize {
+        self.ui.text_metrics.lines(text, width, style, |_| {})
+    }
     pub fn with_gap(&mut self, gap: f32, build: impl FnOnce(&mut Self)) {
         let previous = self.gap;
         self.gap = gap.max(0.0);
