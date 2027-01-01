@@ -84,6 +84,7 @@ struct App {
     scanning: Option<Background<Contents>>,
     choosing: Option<Background<Vec<PathBuf>>>,
     scheme: Option<ColorScheme>,
+    in_front: Option<bool>,
     report: bool,
 }
 
@@ -131,6 +132,11 @@ impl App {
         if self.report && frame.window_activated() {
             println!("activated");
         }
+        let in_front = frame.window_in_front();
+        if self.report && self.in_front != Some(in_front) {
+            println!("front {in_front}");
+        }
+        self.in_front = Some(in_front);
         self.listen(frame);
         let bounds = frame.available();
         if frame.button(1, "Choose a folder").clicked && self.choosing.is_none() {
@@ -204,6 +210,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         scanning: None,
         choosing: None,
         scheme: None,
+        in_front: None,
         report,
     };
     let options = WindowOptions {

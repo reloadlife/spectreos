@@ -1311,6 +1311,7 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                 request_frame(&mut self.pacer, &graphics.window);
             }
             WindowEvent::Focused(true) => {
+                self.ui.window_in_front = true;
                 self.input.events.push_back(Queued {
                     input: Input {
                         pointer: self.input.pointer,
@@ -1323,6 +1324,7 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                 request_frame(&mut self.pacer, &graphics.window);
             }
             WindowEvent::Focused(false) => {
+                self.ui.window_in_front = false;
                 if self.ime_field.take().is_some() {
                     graphics.window.set_ime_allowed(false);
                 }
