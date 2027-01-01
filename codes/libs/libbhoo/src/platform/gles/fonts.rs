@@ -22,12 +22,15 @@ use zeno::{Command as ZenoCmd, Mask, Origin, Point, Scratch, Vector};
 pub(super) struct ShapedGlyph {
     pub(super) font_id: u16,
     pub(super) glyph_id: u32,
+    /// Byte offset in the line of the first character it belongs to.
+    pub(super) cluster: u32,
     pub(super) x_advance: f32, // physical pixels at px_size
     pub(super) x_offset: f32,  // physical pixels at px_size
     pub(super) y_offset: f32,  // physical pixels at px_size (Y-up from baseline)
     pub(super) synthetic_italic: bool,
     pub(super) synthetic_bold: bool,
     pub(super) is_color: bool,
+    pub(super) rtl: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -36,6 +39,8 @@ pub(super) struct ShapedLine {
     pub(super) total_advance_px: f32,
     pub(super) baseline_offset_px: f32, // (ascent + descent) * 0.5 in physical px
     pub(super) has_color_glyphs: bool,
+    /// Whether the line as a whole runs from right to left.
+    pub(super) rtl: bool,
 }
 
 pub(super) struct RasterizedGlyph {
@@ -1085,6 +1090,7 @@ impl FontSet {
             };
             self.shape_subrun(
                 src,
+                0,
                 false,
                 primary_id,
                 syn_i,
@@ -1100,6 +1106,7 @@ impl FontSet {
                 total_advance_px,
                 baseline_offset_px,
                 has_color_glyphs,
+                rtl: false,
             };
         }
 
@@ -1111,6 +1118,7 @@ impl FontSet {
                 total_advance_px,
                 baseline_offset_px,
                 has_color_glyphs,
+                rtl: false,
             };
         }
         for para in &bidi.paragraphs {
@@ -1118,6 +1126,7 @@ impl FontSet {
             let (levels, runs) = bidi.visual_runs(para, line);
             for run in runs {
                 let is_rtl = levels[run.start].is_rtl();
+                let run_start = run.start;
                 let slice = &text[run];
                 // Split the BiDi run into contiguous font-face sub-runs
                 let mut subruns: Vec<(u16, bool, bool, usize, usize)> = Vec::new();
@@ -1173,6 +1182,7 @@ impl FontSet {
                     for &(fid, si, sb, s, e) in subruns.iter().rev() {
                         self.shape_subrun(
                             &slice[s..e],
+                            run_start + s,
                             true,
                             fid,
                             si,
@@ -1188,6 +1198,7 @@ impl FontSet {
                     for &(fid, si, sb, s, e) in &subruns {
                         self.shape_subrun(
                             &slice[s..e],
+                            run_start + s,
                             false,
                             fid,
                             si,
@@ -1208,6 +1219,7 @@ impl FontSet {
             total_advance_px,
             baseline_offset_px,
             has_color_glyphs,
+            rtl: bidi.paragraphs[0].level.is_rtl(),
         }
     }
 
@@ -1215,6 +1227,7 @@ impl FontSet {
     fn shape_subrun(
         &self,
         slice: &str,
+        offset: usize,
         is_rtl: bool,
         font_id: u16,
         synthetic_italic: bool,
@@ -1256,12 +1269,14 @@ impl FontSet {
             out.push(ShapedGlyph {
                 font_id,
                 glyph_id: info.glyph_id,
+                cluster: offset as u32 + info.cluster,
                 x_advance,
                 x_offset,
                 y_offset,
                 synthetic_italic,
                 synthetic_bold,
                 is_color,
+                rtl: is_rtl,
             });
         }
     }

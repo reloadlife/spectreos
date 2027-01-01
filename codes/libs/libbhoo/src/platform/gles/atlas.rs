@@ -77,7 +77,12 @@ struct ShapeBucket {
 pub(super) struct ShapeCache {
     buckets: FastHashMap<u64, ShapeBucket>,
     len: usize,
+    glyphs: usize,
 }
+
+/// A screen full of text has a few thousand. Long lines must not add up: while somebody types
+/// in one, every key makes another.
+const SHAPED_GLYPHS: usize = 1 << 16;
 
 #[inline]
 fn shape_style_bits(family: u8, weight: u8, italic: bool, px_size: u16) -> u32 {
@@ -99,6 +104,7 @@ impl ShapeCache {
     pub(super) fn clear(&mut self) {
         self.buckets.clear();
         self.len = 0;
+        self.glyphs = 0;
     }
 
     #[inline]
@@ -135,9 +141,10 @@ impl ShapeCache {
         px_size: u16,
         shaped: Arc<ShapedLine>,
     ) {
-        if self.len >= 1024 {
+        if self.len >= 1024 || self.glyphs + shaped.glyphs.len() > SHAPED_GLYPHS {
             self.clear();
         }
+        self.glyphs += shaped.glyphs.len();
         let style_bits = shape_style_bits(family, weight, italic, px_size);
         let hash = shape_hash(style_bits, text);
         let entry = ShapeEntry {
@@ -201,6 +208,40 @@ pub(super) fn premultiply_rgba(pixels: &[u8]) -> (Vec<u8>, bool) {
     (premul, false)
 }
 
+struct Shaper<'a> {
+    renderer: &'a mut Renderer,
+    scale: f32,
+}
+
+impl crate::TextShaper for Shaper<'_> {
+    fn shape(
+        &mut self,
+        text: &Arc<str>,
+        style: crate::TextStyle,
+        clusters: &mut Vec<crate::TextCluster>,
+    ) -> bool {
+        let (family, weight, italic, px, factor) = text_glyph_params(style, self.scale);
+        let line = self
+            .renderer
+            .get_or_shape_line(text, family, weight, italic, px);
+        let factor = if (factor - 1.0).abs() < 0.04 {
+            1.0
+        } else {
+            factor
+        };
+        clusters.extend(line.glyphs.iter().map(|glyph| crate::TextCluster {
+            start: glyph.cluster as usize,
+            advance: glyph.x_advance * factor / self.scale + style.letter_spacing,
+            rtl: glyph.rtl,
+        }));
+        line.rtl
+    }
+
+    fn generation(&self) -> u64 {
+        (u64::from(self.renderer.font_generation) << 32) | u64::from(self.scale.to_bits())
+    }
+}
+
 impl Renderer {
     /// Logical advance of a shaped line, using the same fallback faces and cache as drawing.
     pub fn shaped_advance(&mut self, text: &Arc<str>, style: crate::TextStyle, scale: f32) -> f32 {
@@ -213,6 +254,14 @@ impl Renderer {
         };
         line.total_advance_px * factor / scale
             + style.letter_spacing * line.glyphs.len().saturating_sub(1) as f32
+    }
+
+    /// Tells editable text where each character is, from the same shaped lines that get drawn.
+    pub fn text_shaper(&mut self, scale: f32) -> impl crate::TextShaper {
+        Shaper {
+            renderer: self,
+            scale,
+        }
     }
 
     pub(super) fn get_or_shape_line(
@@ -591,4 +640,45 @@ pub(super) fn clip_glyph(rect: Rect, uv: [f32; 4], clip: Rect) -> Option<(Rect, 
             uv[1] + (bottom - rect.y) * inv_h * dv,
         ],
     ))
+}
+
+#[cfg(test)]
+mod shape_cache_tests {
+    use super::*;
+    use crate::platform::gles::fonts::ShapedGlyph;
+
+    fn line(glyphs: usize) -> Arc<ShapedLine> {
+        let glyph = ShapedGlyph {
+            font_id: 0,
+            glyph_id: 0,
+            cluster: 0,
+            x_advance: 1.0,
+            x_offset: 0.0,
+            y_offset: 0.0,
+            synthetic_italic: false,
+            synthetic_bold: false,
+            is_color: false,
+            rtl: false,
+        };
+        Arc::new(ShapedLine {
+            glyphs: vec![glyph; glyphs],
+            total_advance_px: 0.0,
+            baseline_offset_px: 0.0,
+            has_color_glyphs: false,
+            rtl: false,
+        })
+    }
+
+    #[test]
+    fn long_lines_do_not_pile_up() {
+        let mut cache = ShapeCache::default();
+        for length in [SHAPED_GLYPHS / 10, SHAPED_GLYPHS * 2] {
+            for version in 0..50 {
+                let text: Arc<str> = format!("{length} {version}").into();
+                cache.insert(&text, 0, 0, false, 16, line(length));
+                assert!(cache.get(&text, 0, 0, false, 16).is_some());
+                assert!(cache.glyphs <= SHAPED_GLYPHS || cache.len == 1);
+            }
+        }
+    }
 }

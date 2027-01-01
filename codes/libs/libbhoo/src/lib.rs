@@ -18,6 +18,8 @@ pub mod scroll;
 pub mod shapes;
 pub mod systems;
 mod text;
+mod text_edit;
+mod text_layout;
 pub mod timing;
 
 pub use text::{
@@ -26,6 +28,9 @@ pub use text::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use text::{inspect_emoji_font, load_session_emoji_font};
+
+pub use text_edit::{TextEditCommand, TextEditor, TextMove};
+pub use text_layout::{TextCluster, TextShaper};
 
 pub use crop::{CropUpdate, CropViewportState};
 #[cfg(feature = "gles")]
@@ -72,11 +77,11 @@ pub use systems::material::{
     SelectState, SelectionDismiss, ShapeRotationState, SkeletonAnimation, SkeletonOptions,
     SlideDirection, SliderExpressiveOptions, SortDirection, SplitButtonOptions, SplitButtonSize,
     SplitPaneOptions, SplitPaneOrientation, StepperState, SwipeDismissState, SwitchIconMode,
-    TabItem, TabOptions, TabStyle, TableColumn, TableSortState, TimePickerMode, TimePickerOptions,
-    TimePickerState, ToastOptions, ToastState, ToolbarAction, ToolbarFabPosition,
-    ToolbarFabSelection, ToolbarKind, ToolbarState, TopAppBarMaterialAction,
-    TopAppBarScrollBehavior, TopAppBarState, TopAppBarVariant, TreeItem, TreeState,
-    WindowFrameAction, WindowFrameOptions, WindowFrameState, container_transform_rect,
+    TabItem, TabOptions, TabStyle, TableColumn, TableSortState, TextEditOptions, TextEditResponse,
+    TextFieldStyle, TimePickerMode, TimePickerOptions, TimePickerState, ToastOptions, ToastState,
+    ToolbarAction, ToolbarFabPosition, ToolbarFabSelection, ToolbarKind, ToolbarState,
+    TopAppBarMaterialAction, TopAppBarScrollBehavior, TopAppBarState, TopAppBarVariant, TreeItem,
+    TreeState, WindowFrameAction, WindowFrameOptions, WindowFrameState, container_transform_rect,
     hue_to_color, loading, month_days, progress, pull_refresh, segmented_card_radii, snackbar,
     time_picker_label, time_picker_label_24h, time_picker_label_step, weekday,
 };
@@ -783,6 +788,22 @@ enum Capture {
     Keyboard,
 }
 
+/// What the pointer should look like.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PointerShape {
+    #[default]
+    Default,
+    /// Over text that can be selected.
+    Text,
+}
+
+/// The text being edited, for the host's input method.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Editing {
+    pub caret: Rect,
+    pub secret: bool,
+}
+
 struct CachedText {
     text: Arc<str>,
     seen: u64,
@@ -797,6 +818,12 @@ pub struct Ui {
     pub ripple_style: RippleStyle,
     pub motion_preference: MotionPreference,
     pub motion_scheme: MotionScheme,
+    /// Whether Shift is down, which makes a click extend the selection in text.
+    pub shift: bool,
+    text_edits: Vec<TextEditCommand>,
+    editing: Option<Editing>,
+    copied: Option<String>,
+    pointer_shape: PointerShape,
     active: Option<u64>,
     capture: Capture,
     focused: Option<u64>,
@@ -839,6 +866,11 @@ impl Default for Ui {
             ripple_style: RippleStyle::default(),
             motion_preference: MotionPreference::Full,
             motion_scheme: MotionScheme::Standard,
+            shift: false,
+            text_edits: Vec::new(),
+            editing: None,
+            copied: None,
+            pointer_shape: PointerShape::Default,
             active: None,
             capture: Capture::Pointer,
             focused: None,
@@ -897,6 +929,23 @@ impl Ui {
     pub fn has_escape_target(&self) -> bool {
         self.overlay_active || self.tooltip_visible || self.active.is_some()
     }
+    /// The editable text that had the keyboard in the last frame. Send its keys as commands.
+    pub fn editing(&self) -> Option<Editing> {
+        self.editing
+    }
+    /// Give the focused text something to do in the next frame. Nothing happens to it when no
+    /// editable text has the keyboard then.
+    pub fn send_text_edit(&mut self, command: TextEditCommand) {
+        self.text_edits.push(command);
+    }
+    /// Text that was copied or cut in the last frame, for the clipboard.
+    pub fn take_copied_text(&mut self) -> Option<String> {
+        self.copied.take()
+    }
+    /// What the pointer should look like after the last frame.
+    pub fn pointer_shape(&self) -> PointerShape {
+        self.pointer_shape
+    }
     pub fn focused(&self) -> Option<u64> {
         self.focused
     }
@@ -936,6 +985,19 @@ impl Ui {
         commands: &mut Vec<DrawCommand>,
         build: impl FnOnce(&mut Frame<'_>),
     ) {
+        self.frame_shaped_into(input, bounds, gap, commands, None, build);
+    }
+    /// Like `frame_into`, for a backend that can tell how it shapes text. Without one, editable
+    /// text estimates where its characters are, which is exact for plain English only.
+    pub fn frame_shaped_into(
+        &mut self,
+        input: Input,
+        bounds: Rect,
+        gap: f32,
+        commands: &mut Vec<DrawCommand>,
+        shaper: Option<&mut dyn TextShaper>,
+        build: impl FnOnce(&mut Frame<'_>),
+    ) {
         self.epoch = self.epoch.wrapping_add(1);
         if input.time.is_finite() {
             self.time = input.time.max(self.time);
@@ -955,6 +1017,8 @@ impl Ui {
         self.overlays.clear();
         self.overlay_active = false;
         self.tooltip_visible = false;
+        self.editing = None;
+        self.pointer_shape = PointerShape::Default;
         commands.clear();
         if input.cancelled || input.blurred {
             self.active = None;
@@ -1000,12 +1064,14 @@ impl Ui {
             overlay_phase: None,
             overlay_nested_scroll: 0.0,
             content_color: None,
+            shaper: shaper.map(|shaper| shaper as _),
         };
         frame
             .commands
             .push(DrawCommand::Clear(frame.ui.theme.background));
         let system_font = frame.ui.text_metrics.system_font;
         build(&mut frame);
+        frame.ui.text_edits.clear();
         if input.released
             || input.cancelled
             || input.blurred
@@ -1126,6 +1192,7 @@ pub struct Frame<'a> {
     overlay_phase: Option<systems::material::OverlayPhase>,
     overlay_nested_scroll: f32,
     content_color: Option<Color>,
+    shaper: Option<&'a mut (dyn TextShaper + 'a)>,
 }
 impl Frame<'_> {
     pub fn theme(&self) -> Theme {

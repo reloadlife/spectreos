@@ -179,7 +179,7 @@ impl TextMetrics {
     }
 
     #[inline]
-    fn resolve(&self, style: TextStyle) -> TextStyle {
+    pub(crate) fn resolve(&self, style: TextStyle) -> TextStyle {
         if style.family == FontFamily::System {
             self.system_font.apply(style)
         } else {

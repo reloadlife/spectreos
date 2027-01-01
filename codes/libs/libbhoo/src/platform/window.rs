@@ -3,10 +3,13 @@
 //! frame timing.
 pub use crate::platform::gles::BackgroundOptions;
 use crate::{
-    DrawCommand, Frame, Input, Key as UiKey, KeyInput, MotionPreference, PointerKind, Rect, Ui,
+    DrawCommand, Editing, Frame, Input, Key as UiKey, KeyInput, MotionPreference, PointerKind,
+    PointerShape, Rect, TextEditCommand, Ui,
     platform::{
+        clipboard::Clipboard,
         context::{self, Opened, nonzero},
         gles::{BackgroundMode, Renderer},
+        keys::{EditKey, edit_key},
         pacing::{Pace, Pacer},
         profile::{EnvOverrides, FrameSample, InputScript, Profiler, ScriptAction},
     },
@@ -24,11 +27,11 @@ use std::{
 };
 use winit::{
     application::ApplicationHandler,
-    dpi::LogicalSize,
+    dpi::{LogicalPosition, LogicalSize},
     event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    keyboard::{Key, NamedKey},
-    window::{ImePurpose, Window, WindowAttributes, WindowId},
+    keyboard::{Key, ModifiersState, NamedKey},
+    window::{CursorIcon, ImePurpose, Window, WindowAttributes, WindowId},
 };
 
 #[cfg(not(any(target_os = "linux", feature = "desktop")))]
@@ -153,8 +156,11 @@ pub fn run_with_background(
         next_font_check: Instant::now(),
         pacer: Pacer::new(Pace::Compositor),
         next_display_check: Instant::now(),
-        shift: false,
-        shortcut_modifier: false,
+        held: ModifiersState::empty(),
+        clipboard: Clipboard::default(),
+        editing: None,
+        pointer_shape: PointerShape::Default,
+        refocus: None,
         occluded: false,
         pending_resize_ns: None,
         pending_wake_deadline_ns: None,
@@ -162,6 +168,7 @@ pub fn run_with_background(
         pending_font_check_us: None,
     };
     event_loop.run_app(&mut app)?;
+    app.clipboard.close();
     if let Some(profiler) = app.profiler.as_mut() {
         if let Some(graphics) = app.graphics.as_mut() {
             let drain_start = Instant::now();
@@ -334,8 +341,23 @@ struct PendingInput {
     /// The pointer went outside the window while the button was down.
     outside: bool,
     pointer: Option<[f32; 2]>,
-    events: VecDeque<Input>,
-    event_times_ns: VecDeque<Option<u64>>,
+    events: VecDeque<Queued>,
+}
+
+/// Whether keys go to a text field, now or once the waiting frames have given it focus again.
+fn editing(ui: &Ui, input: &PendingInput, refocus: Option<u64>) -> bool {
+    ui.editing().is_some() || refocus.is_some() && input.events.iter().any(|queued| queued.refocus)
+}
+
+/// Input for one frame.
+#[derive(Default)]
+struct Queued {
+    input: Input,
+    time_ns: Option<u64>,
+    /// What keys, the input method and the clipboard do to the text being edited.
+    edits: Vec<TextEditCommand>,
+    /// The window has the keyboard again, and so does the field that had it.
+    refocus: bool,
 }
 
 impl PendingInput {
@@ -355,25 +377,46 @@ impl PendingInput {
         if !pressed
             && !released
             && !cancelled
-            && self.events.back().is_some_and(|e| {
-                !e.pressed
-                    && !e.released
-                    && !e.cancelled
-                    && e.key.is_none()
-                    && e.scroll == [0.0; 2]
-                    && !e.blurred
-            })
+            && let Some(last) = self.events.back_mut()
+            && !last.input.pressed
+            && !last.input.released
+            && !last.input.cancelled
+            && last.input.key.is_none()
+            && last.input.scroll == [0.0; 2]
+            && !last.input.blurred
+            && last.edits.is_empty()
+            && !last.refocus
         {
-            *self.events.back_mut().unwrap() = event;
-            if let Some(slot) = self.event_times_ns.back_mut()
-                && slot.is_none()
-            {
-                *slot = time_ns;
-            }
+            last.input = event;
+            last.time_ns = last.time_ns.or(time_ns);
         } else {
-            self.events.push_back(event);
-            self.event_times_ns.push_back(time_ns);
+            self.queue(event, time_ns, None);
         }
+    }
+    fn queue(&mut self, input: Input, time_ns: Option<u64>, edit: Option<TextEditCommand>) {
+        self.events.push_back(Queued {
+            input,
+            time_ns,
+            edits: edit.into_iter().collect(),
+            refocus: false,
+        });
+    }
+    /// Keys that only change text share a frame when they come faster than frames do.
+    fn push_edit_at(&mut self, key: Option<KeyInput>, edit: TextEditCommand, time_ns: Option<u64>) {
+        if edit.always_used()
+            && let Some(last) = self.events.back_mut()
+            && last.edits.last().is_some_and(TextEditCommand::always_used)
+        {
+            last.edits.push(edit);
+            return;
+        }
+        let input = Input {
+            pointer: self.pointer,
+            pointer_kind: self.kind,
+            key,
+            ..Input::default()
+        };
+        self.queue(input, time_ns, Some(edit));
     }
     fn push_event_at(&mut self, event: Input, time_ns: Option<u64>) {
         let is_pure_scroll = |e: &Input| {
@@ -385,29 +428,40 @@ impl PendingInput {
                 && e.scroll != [0.0; 2]
         };
         if is_pure_scroll(&event)
-            && let Some(prev) = self.events.back_mut()
+            && let Some(Queued {
+                input: prev, edits, ..
+            }) = self.events.back_mut()
             && is_pure_scroll(prev)
+            && edits.is_empty()
         {
             prev.pointer = event.pointer;
             prev.scroll[0] += event.scroll[0];
             prev.scroll[1] += event.scroll[1];
             return;
         }
-        self.events.push_back(event);
-        self.event_times_ns.push_back(time_ns);
+        self.queue(event, time_ns, None);
     }
-    fn next_with_time(&mut self) -> (Input, Option<u64>) {
-        let ns = self.event_times_ns.pop_front().flatten();
-        let input = self.events.pop_front().unwrap_or(Input {
-            pointer: self.pointer,
-            pointer_kind: self.kind,
-            ..Input::default()
-        });
-        (input, ns)
+    /// What was typed before the window lost the keyboard still counts.
+    fn cancel_but_typing(&mut self) {
+        let mut kept = std::mem::take(&mut self.events);
+        kept.retain(|queued| queued.refocus || !queued.edits.is_empty());
+        self.cancel();
+        kept.append(&mut self.events);
+        self.events = kept;
+    }
+    fn next_queued(&mut self) -> Queued {
+        self.events.pop_front().unwrap_or_else(|| Queued {
+            input: Input {
+                pointer: self.pointer,
+                pointer_kind: self.kind,
+                ..Input::default()
+            },
+            ..Queued::default()
+        })
     }
     #[cfg(test)]
     fn next(&mut self) -> Input {
-        self.next_with_time().0
+        self.next_queued().input
     }
     fn mouse_button(&mut self, pressed: bool, time_ns: Option<u64>) {
         self.push_at(pressed, !pressed, false, time_ns);
@@ -431,7 +485,6 @@ impl PendingInput {
         self.held = false;
         self.outside = false;
         self.events.clear();
-        self.event_times_ns.clear();
         self.pointer = None;
         self.push(false, false, true);
     }
@@ -464,8 +517,13 @@ struct App<F> {
     next_font_check: Instant,
     pacer: Pacer,
     next_display_check: Instant,
-    shift: bool,
-    shortcut_modifier: bool,
+    held: ModifiersState,
+    clipboard: Clipboard,
+    /// What the system was last told about the text being edited.
+    editing: Option<Editing>,
+    pointer_shape: PointerShape,
+    /// The text field that had the keyboard when the window lost it.
+    refocus: Option<u64>,
     occluded: bool,
     pending_resize_ns: Option<u64>,
     pending_wake_deadline_ns: Option<u64>,
@@ -474,6 +532,46 @@ struct App<F> {
 }
 
 impl<F: FnMut(&mut Frame<'_>) -> FrameAction> App<F> {
+    /// Tell the system where text is being edited, and hand it what was copied.
+    fn follow_editing(&mut self) {
+        let Some(graphics) = &self.graphics else {
+            return;
+        };
+        let editing = self.ui.editing();
+        if let Some(now) = editing {
+            self.clipboard.open(&graphics.window);
+            if self.editing.map(|before| before.caret) != Some(now.caret) {
+                // The input method shows its suggestions there.
+                graphics.window.set_ime_cursor_area(
+                    LogicalPosition::new(now.caret.x, now.caret.y),
+                    LogicalSize::new(now.caret.width, now.caret.height),
+                );
+            }
+            if !self.options.password_ime
+                && self.editing.is_some_and(|before| before.secret) != now.secret
+            {
+                graphics.window.set_ime_purpose(if now.secret {
+                    ImePurpose::Password
+                } else {
+                    ImePurpose::Normal
+                });
+            }
+            self.editing = editing;
+        }
+        if let Some(text) = self.ui.take_copied_text() {
+            self.clipboard.open(&graphics.window);
+            self.clipboard.write(text);
+        }
+        let shape = self.ui.pointer_shape();
+        if shape != self.pointer_shape {
+            self.pointer_shape = shape;
+            graphics.window.set_cursor(match shape {
+                PointerShape::Default => CursorIcon::Default,
+                PointerShape::Text => CursorIcon::Text,
+            });
+        }
+    }
+
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: impl std::fmt::Display) {
         self.error = Some(error.to_string());
         event_loop.exit();
@@ -537,7 +635,12 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> App<F> {
         let scale = graphics.window.scale_factor() as f32;
         let logical = size.to_logical::<f32>(scale as f64);
         let mut action = FrameAction::Wait;
-        let (mut input, input_event_ns) = self.input.next_with_time();
+        let Queued {
+            mut input,
+            time_ns: input_event_ns,
+            edits,
+            refocus,
+        } = self.input.next_queued();
         input.time = self.started.elapsed().as_secs_f64();
         self.ui.viewport = Some(Rect {
             x: 0.0,
@@ -548,7 +651,20 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> App<F> {
         let previous_focus = self.ui.focused();
         let mut requested = None;
         let mut active_bounds = None;
-        self.ui.frame_into(
+        self.ui.shift = self.held.shift_key();
+        if input.blurred {
+            self.refocus = self.ui.editing().and(self.ui.focused()).or(self.refocus);
+        } else if refocus && let Some(id) = self.refocus.take() {
+            self.ui.adapter_focus(Some(id));
+            if self.ui.focused().is_some() {
+                graphics.window.set_ime_allowed(true);
+                self.ime_field = Some(id);
+            }
+        }
+        for edit in edits {
+            self.ui.send_text_edit(edit);
+        }
+        self.ui.frame_shaped_into(
             input,
             Rect {
                 x: 24.0,
@@ -558,6 +674,7 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> App<F> {
             },
             12.0,
             &mut self.commands,
+            Some(&mut graphics.renderer.text_shaper(scale)),
             |frame| {
                 action = (self.build)(frame);
                 requested = frame.take_text_input_request().or_else(|| {
@@ -585,6 +702,10 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> App<F> {
             graphics.window.set_ime_allowed(false);
             self.ime_field = None;
         }
+        self.follow_editing();
+        let Some(graphics) = self.graphics.as_mut() else {
+            return Ok(());
+        };
         let ui_build_end_ns = if profiling {
             self.started.elapsed().as_nanos() as u64
         } else {
@@ -868,6 +989,23 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
         match event {
             WindowEvent::CloseRequested if !self.block_close => event_loop.exit(),
             WindowEvent::KeyboardInput { event, .. } => {
+                let shortcut_modifier =
+                    self.held.control_key() || self.held.alt_key() || self.held.super_key();
+                let editing = editing(&self.ui, &self.input, self.refocus);
+                let edit = (editing && event.state == ElementState::Pressed)
+                    .then(|| {
+                        edit_key(
+                            &event.logical_key,
+                            event.physical_key,
+                            event.text.as_deref(),
+                            self.held,
+                        )
+                    })
+                    .flatten()
+                    .and_then(|edit| match edit {
+                        EditKey::Command(command) => Some(command),
+                        EditKey::Paste => self.clipboard.read().map(TextEditCommand::Paste),
+                    });
                 let key = match event.logical_key {
                     Key::Named(NamedKey::Tab) => Some(UiKey::Tab),
                     Key::Named(NamedKey::Enter) => Some(UiKey::Enter),
@@ -883,8 +1021,8 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                     Key::Named(NamedKey::PageDown) => Some(UiKey::PageDown),
                     Key::Named(NamedKey::Escape) => Some(UiKey::Escape),
                     Key::Named(NamedKey::ContextMenu) => Some(UiKey::Menu),
-                    Key::Named(NamedKey::F10) if self.shift => Some(UiKey::Menu),
-                    Key::Character(ref value) if !self.shortcut_modifier => {
+                    Key::Named(NamedKey::F10) if self.held.shift_key() => Some(UiKey::Menu),
+                    Key::Character(ref value) if !shortcut_modifier => {
                         let mut chars = value.chars();
                         chars
                             .next()
@@ -894,14 +1032,23 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                     }
                     _ => None,
                 };
-                if let Some(key) = key {
+                if let Some(edit) = edit {
+                    let key = key.map(|key| KeyInput {
+                        key,
+                        pressed: true,
+                        repeat: event.repeat,
+                        shift: self.held.shift_key(),
+                    });
+                    self.input.push_edit_at(key, edit, event_now_ns);
+                    request_frame(&mut self.pacer, &graphics.window);
+                } else if let Some(key) = key {
                     if key == UiKey::Escape
                         && event.state == ElementState::Pressed
                         && !self.ui.has_escape_target()
                         && !self.block_close
                     {
                         event_loop.exit();
-                    } else {
+                    } else if !editing || event.state == ElementState::Pressed {
                         self.input.push_event_at(
                             Input {
                                 pointer: self.input.pointer,
@@ -909,7 +1056,7 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                                     key,
                                     pressed: event.state == ElementState::Pressed,
                                     repeat: event.repeat,
-                                    shift: self.shift,
+                                    shift: self.held.shift_key(),
                                 }),
                                 ..Input::default()
                             },
@@ -918,6 +1065,18 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                         request_frame(&mut self.pacer, &graphics.window);
                     }
                 }
+            }
+            WindowEvent::Ime(Ime::Preedit(text, mark))
+                if editing(&self.ui, &self.input, self.refocus) =>
+            {
+                let edit = TextEditCommand::Compose(text, mark);
+                self.input.push_edit_at(None, edit, event_now_ns);
+                request_frame(&mut self.pacer, &graphics.window);
+            }
+            WindowEvent::Ime(Ime::Commit(text)) if editing(&self.ui, &self.input, self.refocus) => {
+                let edit = TextEditCommand::Insert(text);
+                self.input.push_edit_at(None, edit, event_now_ns);
+                request_frame(&mut self.pacer, &graphics.window);
             }
             WindowEvent::Ime(Ime::Commit(text)) if self.ime_field.is_some() => {
                 for ch in text.chars().filter(|ch| !ch.is_control()) {
@@ -937,10 +1096,7 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                 request_frame(&mut self.pacer, &graphics.window);
             }
             WindowEvent::ModifiersChanged(modifiers) => {
-                let state = modifiers.state();
-                self.shift = state.shift_key();
-                self.shortcut_modifier =
-                    state.control_key() || state.alt_key() || state.super_key();
+                self.held = modifiers.state();
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let scroll = match delta {
@@ -1031,15 +1187,27 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                 self.input.push_at(false, false, false, event_now_ns);
                 request_frame(&mut self.pacer, &graphics.window);
             }
+            WindowEvent::Focused(true) => {
+                self.input.events.push_back(Queued {
+                    input: Input {
+                        pointer: self.input.pointer,
+                        pointer_kind: self.input.kind,
+                        ..Input::default()
+                    },
+                    refocus: true,
+                    ..Queued::default()
+                });
+                request_frame(&mut self.pacer, &graphics.window);
+            }
             WindowEvent::Focused(false) => {
                 if self.ime_field.take().is_some() {
                     graphics.window.set_ime_allowed(false);
                 }
-                self.input.cancel();
-                if let Some(input) = self.input.events.back_mut() {
-                    input.blurred = true;
+                self.input.cancel_but_typing();
+                if let Some(last) = self.input.events.back_mut() {
+                    last.input.blurred = true;
                 }
-                self.shift = false;
+                self.held = ModifiersState::empty();
                 request_frame(&mut self.pacer, &graphics.window);
             }
             WindowEvent::CursorEntered { .. } => self.input.outside = false,
@@ -1059,7 +1227,7 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                             key: UiKey::Menu,
                             pressed: true,
                             repeat: false,
-                            shift: self.shift,
+                            shift: self.held.shift_key(),
                         }),
                         ..Input::default()
                     },
@@ -1093,6 +1261,28 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn typed_text_outlives_the_focus_and_clicks_do_not() {
+        let mut input = PendingInput::default();
+        let typed = |text: &str| TextEditCommand::Insert(text.into());
+        input.push_edit_at(None, typed("a"), None);
+        input.push_edit_at(None, typed("b"), None);
+        input.push_edit_at(None, TextEditCommand::Enter, None);
+        input.push_event_at(
+            Input {
+                pressed: true,
+                ..Input::default()
+            },
+            None,
+        );
+        input.cancel_but_typing();
+        let typing = input.next_queued();
+        assert_eq!(typing.edits, [typed("a"), typed("b")], "both in one frame");
+        assert_eq!(input.next_queued().edits, [TextEditCommand::Enter]);
+        assert!(input.next_queued().input.cancelled);
+        assert!(input.events.is_empty());
+    }
+
     #[test]
     fn ime_keeps_inside_taps_and_dismisses_on_outside_release_or_blur() {
         let field = Some(Rect { x: 10., y: 10., width: 100., height: 40. });

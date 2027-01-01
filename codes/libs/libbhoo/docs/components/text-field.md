@@ -21,6 +21,58 @@ Control text, selection, composing range, validation and disabled/read-only stat
 
 The proposed public contract should expose the value/state and action results described above. The caller owns application data. Preserve stable IDs and prevent stale callbacks after removal. Final Rust signatures remain open until the supporting input, layout and semantic infrastructure is available.
 
+### Editable text
+
+`Frame::text_edit_field` is a Material field that edits, and `Frame::text_edit_at` is the same
+editor without the field around it. The app owns a `TextEditor`, which holds the text, the
+selection, the undo steps and the scroll position.
+
+```rust
+let mut name = TextEditor::new("");
+// In the frame:
+let shown = frame.text_edit_field(
+    1, "Name", &mut name, TextFieldStyle::default(), &TextEditOptions::default(),
+);
+if shown.submitted { save(name.text()); }
+```
+
+- **Moving and selecting:** arrows, words with Ctrl, Home and End, with Shift to select. A click
+  places the caret, a drag selects, a double click takes a word and a triple click a line; a drag
+  after them goes on by words or lines. On touch the caret moves when the finger lifts. Tab into a
+  one-line field selects its text.
+- **Editing:** typing, Backspace and Delete by whole characters, so an emoji family or a letter with
+  its accents goes at once, and by words with Ctrl.
+- **Undo and redo:** Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y. Typing undoes by words. At most 1,000 steps
+  and 1 MiB are kept.
+- **Clipboard:** Ctrl+C, X and V, and the older Ctrl+Insert, Shift+Insert and Shift+Delete. On
+  layouts without Latin letters, such as Persian, the keys in the same places work. Line breaks
+  become spaces in a one-line field. A tab becomes one space there, and four in several lines.
+- **Input methods:** text being composed is shown underlined at the caret and joins the value only
+  when the input method commits it. Its window follows the caret.
+- **Direction:** every character is placed from the shaped line that gets drawn, in both directions.
+  Left and Right go to the side they point to. A paragraph that starts right-to-left sits at the
+  right.
+- **Passwords:** with `secret` the field shows dots. It can't be copied or cut from, Ctrl with an
+  arrow doesn't tell where its words are, and debug output leaves out the text.
+- **`read_only`** text can be selected and copied.
+
+The caret blinks every 500 ms and stays on without waking the window 10 seconds after the last
+change; with reduced motion it doesn't blink. Nothing is drawn or allocated between blinks.
+
+`window::run` connects keys, the clipboard, the input method and the mouse cursor. Another host
+sends `TextEditCommand`s with `Ui::send_text_edit`, or only `Input::key`, which covers typing and
+plain arrows. It reads `Ui::editing`, `Ui::take_copied_text` and `Ui::pointer_shape` after the
+frame, and passes `Renderer::text_shaper` to `Ui::frame_shaped_into` so that the caret fits the
+drawn glyphs. Without a shaper the places are estimates.
+
+Checked with real keys, clicks and the system clipboard on X11 and Windows by
+`tools/test-bhoo-desktop.py`, and by hand on Wayland (sway). The `text_edit` example shows a name,
+a password and notes.
+
+Not there yet: pasting with the middle mouse button, a menu on right click, selection handles on
+touch, and testing with a real input method. The fields of `text_field` and the SpectreOS apps
+still work as described below.
+
 ## Motion and animation
 
 Interpolate label position, outline and helper appearance; typed glyphs and the caret position update immediately.
@@ -101,7 +153,7 @@ The snapshots omit dependencies, tests, assets and build configuration, so they 
 
 Demonstrates: Outlined single-line field, native browser editing and character count.
 
-Remaining scope: Native Wayland text editing/IME and complete filled/outlined tokens.
+Remaining scope: complete filled/outlined tokens. The browser edits natively and does not use `TextEditor` yet.
 
 See [demo coverage and motion baseline](../demo-coverage.md). The state/motion contracts above describe the target design; they are not all established by this preview.
 
