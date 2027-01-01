@@ -112,6 +112,7 @@ Treat the individual files as initial design contracts, not complete API designs
 ### SpectreOS desktop additions
 
 - [Virtualized list](virtualized-list.md)
+- [Pick list](pick-list.md)
 - [Virtualized grid](virtualized-grid.md)
 - [Scroll area / viewport](scroll-area-viewport.md)
 - [Popover](popover.md)

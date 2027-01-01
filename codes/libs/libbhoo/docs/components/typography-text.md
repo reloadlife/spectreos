@@ -54,6 +54,25 @@ through to Monospace in Settings and Files, including a browser reload. Each
 Webdebug app preview passed its smoke check. Native hosts passed compilation
 checks and still require an on-device visual check.
 
+## An app's own fonts
+
+For an app that looks the same on every system, put fonts in the program:
+
+```rust
+WindowOptions {
+    app_fonts: Some(AppFonts {
+        regular: include_bytes!("Inter-Regular.otf"),
+        medium: Some(include_bytes!("Inter-Medium.otf")),
+        bold: Some(include_bytes!("Inter-SemiBold.otf")),
+    }),
+    ..WindowOptions::default()
+}
+```
+
+They replace the system's sans-serif family. Other weights and italics are made from them, and scripts, symbols and emoji that they lack still come from the system. The fonts are read where they are in the program, without a copy.
+
+`Frame::shortened_text` cuts a text that doesn't fit and ends it in an ellipsis.
+
 ## Motion and animation
 
 No default text movement or typewriter effect; optional theme transitions must not reshape text every tick.

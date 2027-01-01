@@ -273,6 +273,31 @@ impl Frame<'_> {
             false
         }
     }
+    /// Whether this click of the mouse or a finger is the second one in short order. `part` tells
+    /// the parts of one control apart, such as the rows of a list. Ask once in each frame.
+    pub fn double_clicked(&mut self, response: Response, part: usize) -> bool {
+        /// What Windows and most Linux desktops allow between the two.
+        const SECONDS: f64 = 0.5;
+        if !response.clicked || self.pointer_activation != Some(response.id) {
+            return false;
+        }
+        let now = self.ui.time;
+        let double = self
+            .ui
+            .last_click
+            .is_some_and(|(id, last, at)| id == response.id && last == part && now - at <= SECONDS);
+        // A third click begins anew.
+        self.ui.last_click = (!double).then_some((response.id, part, now));
+        double
+    }
+    /// Put text on the clipboard.
+    pub fn copy_text(&mut self, text: impl Into<String>) {
+        self.ui.copied = Some(text.into());
+    }
+    /// What the mouse pointer looks like in this frame.
+    pub fn set_pointer_shape(&mut self, shape: PointerShape) {
+        self.ui.pointer_shape = shape;
+    }
     pub fn pressed_key(&self, key: Key) -> bool {
         self.enabled && self.input.key.is_some_and(|k| k.key == key && k.pressed)
     }

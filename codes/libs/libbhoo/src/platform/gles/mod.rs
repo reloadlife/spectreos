@@ -176,7 +176,15 @@ pub struct Renderer {
 
 impl Renderer {
     pub fn new(gl: glow::Context, font_path: &Path) -> Result<Self> {
-        let fonts = FontSet::load(font_path)?;
+        Self::with_font_set(gl, FontSet::load(font_path)?)
+    }
+
+    /// Draws text with fonts that are inside the program.
+    pub fn with_app_fonts(gl: glow::Context, fonts: &crate::AppFonts) -> Result<Self> {
+        Self::with_font_set(gl, FontSet::from_app(fonts)?)
+    }
+
+    fn with_font_set(gl: glow::Context, fonts: FontSet) -> Result<Self> {
         // SAFETY: the caller keeps the GLES context current for creation, rendering, and Drop.
         unsafe {
             let gl_version = gl.get_parameter_string(glow::VERSION);

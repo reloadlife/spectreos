@@ -11,6 +11,17 @@ pub enum FontFamily {
     Monospace,
 }
 
+/// Fonts inside the program, as TTF or OTF files, for an app that looks the same everywhere.
+/// What they lack, such as other scripts and emoji, still comes from the system.
+#[derive(Clone, Copy, Debug)]
+pub struct AppFonts {
+    pub regular: &'static [u8],
+    /// For weights around 500.
+    pub medium: Option<&'static [u8]>,
+    /// For weights from 600.
+    pub bold: Option<&'static [u8]>,
+}
+
 /// User preference for text that uses the system font.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SystemFont {

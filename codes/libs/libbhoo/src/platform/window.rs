@@ -57,6 +57,11 @@ pub struct WindowOptions {
     pub app_id: Option<String>,
     /// Initial content size in logical pixels.
     pub size: [u32; 2],
+    /// The smallest content size the window can be given, in logical pixels.
+    pub min_size: Option<[u32; 2]>,
+    /// Whether Escape closes the window when nothing in it uses the key. Turn it off for an app
+    /// people keep open.
+    pub close_on_escape: bool,
     /// Whether the window should request client/server window decorations (titlebar/borders).
     /// Set `false` for mobile/fullscreen Wayland apps inside Wisp.
     pub decorations: bool,
@@ -64,6 +69,8 @@ pub struct WindowOptions {
     pub password_ime: bool,
     /// TTF/OTF path. Otherwise tries BHOO_FONT, then the system's common font folders.
     pub font: Option<PathBuf>,
+    /// Fonts inside the program, used instead of `font`.
+    pub app_fonts: Option<crate::AppFonts>,
     /// Optional PPM capture of the frame presented with FrameAction::Exit.
     pub capture: Option<PathBuf>,
     pub motion: MotionPreference,
@@ -78,9 +85,12 @@ impl Default for WindowOptions {
             title: "Bhoo".into(),
             app_id: None,
             size: [420, 360],
+            min_size: None,
+            close_on_escape: true,
             decorations: true,
             password_ime: false,
             font: None,
+            app_fonts: None,
             capture: None,
             motion: MotionPreference::Full,
             ripple_style: crate::RippleStyle::default(),
@@ -273,12 +283,21 @@ impl Graphics {
         bg_mode: BackgroundMode,
         enable_gpu_timers: bool,
     ) -> Result<Self> {
-        let font = resolve_font(options.font.as_ref())?;
+        let font = match options.app_fonts {
+            Some(_) => PathBuf::new(),
+            None => resolve_font(options.font.as_ref())?,
+        };
         let app_id = options.app_id.as_deref().unwrap_or("org.spectreos.bhoo");
         let attributes = Window::default_attributes()
             .with_title(&options.title)
             .with_decorations(options.decorations)
             .with_inner_size(LogicalSize::new(options.size[0], options.size[1]));
+        let attributes = match options.min_size {
+            Some([width, height]) => {
+                attributes.with_min_inner_size(LogicalSize::new(width, height))
+            }
+            None => attributes,
+        };
         let attributes = with_app_id(attributes, app_id, &options.title);
         // Windows can need several tries, and shows an empty white window until the first frame.
         // With a theme of its own, winit leaves the title bar to us when the system's changes.
@@ -313,7 +332,10 @@ impl Graphics {
                 Pace::Timer
             }
         };
-        let mut renderer = Renderer::new(gl, &font)?;
+        let mut renderer = match &options.app_fonts {
+            Some(fonts) => Renderer::with_app_fonts(gl, fonts)?,
+            None => Renderer::new(gl, &font)?,
+        };
         renderer.set_background_mode(bg_mode);
         if enable_gpu_timers {
             renderer.set_gpu_timers(true);
@@ -595,6 +617,7 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> App<F> {
             graphics.window.set_cursor(match shape {
                 PointerShape::Default => CursorIcon::Default,
                 PointerShape::Text => CursorIcon::Text,
+                PointerShape::Hand => CursorIcon::Pointer,
             });
         }
     }
@@ -1125,7 +1148,8 @@ impl<F: FnMut(&mut Frame<'_>) -> FrameAction> ApplicationHandler for App<F> {
                     self.input.push_edit_at(key, edit, event_now_ns);
                     request_frame(&mut self.pacer, &graphics.window);
                 } else if let Some(key) = key {
-                    if key == UiKey::Escape
+                    if self.options.close_on_escape
+                        && key == UiKey::Escape
                         && event.state == ElementState::Pressed
                         && !self.ui.has_escape_target()
                         && !self.block_close

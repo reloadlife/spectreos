@@ -143,3 +143,4 @@ circular-reveal
 reorderable-grid
 dialog-container-transform
 treemap
+pick-list

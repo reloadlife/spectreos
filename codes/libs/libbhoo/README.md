@@ -49,6 +49,8 @@ cargo run --release --features desktop --example components
 - **Fonts:** Segoe UI, Georgia and Consolas on Windows; on Linux the usual font folders, including `~/.local/share/fonts`. Emoji from Segoe UI Emoji show in the text's color for now.
 - **Light and dark:** [`use_color_scheme`](docs/components/theme-tokens.md#light-and-dark) follows the system, and the title bar fits.
 - **Files and folders:** [`file_dialog`](docs/components/file-chooser-integration.md#in-native-windows) shows the system's own dialog.
+- **An app's own look:** its [fonts](docs/components/typography-text.md#an-apps-own-fonts) and [line icons](docs/components/icon.md#icons-of-an-apps-own) can be inside the program.
+- **Window:** `min_size` sets how small it can get. Escape closes a window when nothing in it uses the key; `close_on_escape: false` turns that off for apps people keep open.
 - **Resources:** an untouched window does not draw. Animations draw no more often than the display can show, even where the driver would allow more, and stop while the window is minimized.
 
 The `desktop_basics` example shows these together with a [map of what fills a folder](docs/components/treemap.md), measured on another thread:
@@ -56,6 +58,8 @@ The `desktop_basics` example shows these together with a [map of what fills a fo
 ```sh
 cargo run --release --features desktop --example desktop_basics -- ~/Downloads
 ```
+
+The `file_list` example is a small file browser with fonts and icons of its own and a [list for mouse and keyboard](docs/components/pick-list.md).
 
 ## Work on other threads
 

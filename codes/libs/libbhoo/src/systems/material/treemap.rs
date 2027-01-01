@@ -33,6 +33,8 @@ pub struct TreemapTile<'a> {
     /// Color of the tile and of its text. Otherwise bigger tiles are stronger in the theme's
     /// primary color.
     pub colors: Option<(Color, Color)>,
+    /// Height of the darker front below its face, which makes it look like a block. None at 0.
+    pub front: f32,
     /// Whether it can be pointed at and chosen. Free space, for example, can't.
     pub enabled: bool,
 }
@@ -44,6 +46,7 @@ impl Default for TreemapTile<'_> {
             detail: "",
             value: 0.0,
             colors: None,
+            front: 0.0,
             enabled: true,
         }
     }
@@ -56,6 +59,8 @@ pub struct TreemapResponse {
     /// The tile under the mouse, or else the one the keyboard is on.
     pub pointed: Option<usize>,
     pub clicked: Option<usize>,
+    /// Set, with `clicked`, on a double click and on Enter, for maps where a click only selects.
+    pub opened: Option<usize>,
 }
 
 /// Share out `bounds` by `values`, in any order, as tiles that are as close to squares as they
@@ -236,6 +241,8 @@ impl Frame<'_> {
         } else {
             current
         };
+        let twice = self.double_clicked(response, clicked.unwrap_or(usize::MAX));
+        let opened = clicked.filter(|_| twice || self.pressed_key(Key::Enter));
         if let Some(key) = self.key_for(response) {
             let next = match key {
                 Key::Home => biggest,
@@ -255,6 +262,9 @@ impl Frame<'_> {
         }
         let keyboard = response.focused && self.ui.keyboard_focus;
         let hovered = under.filter(|_| response.hovered);
+        if hovered.is_some() {
+            self.ui.pointer_shape = PointerShape::Hand;
+        }
         let pointed = hovered.or(current.filter(|_| keyboard));
         let name = pointed.map_or(label, |index| tiles[index].label);
         self.semantic(response, Role::ListBox, name, false, None, None, None);
@@ -278,7 +288,17 @@ impl Frame<'_> {
                     theme.text.mix(theme.on_primary_container, strength),
                 )
             });
-            let radius = RADIUS.min(shape.width.min(shape.height) / 4.0);
+            let radius = RADIUS
+                .min(theme.radius)
+                .min(shape.width.min(shape.height) / 4.0);
+            let front = tile.front.clamp(0.0, shape.height / 4.0);
+            if front > 0.0 {
+                self.rect(shape, radius, color.mix(Color(0, 0, 0, color.3), 0.42));
+            }
+            let shape = Rect {
+                height: shape.height - front,
+                ..shape
+            };
             self.rect(shape, radius, color);
             let on_it = keyboard && current == Some(index);
             if on_it || hovered == Some(index) {
@@ -310,6 +330,7 @@ impl Frame<'_> {
             response,
             pointed,
             clicked,
+            opened,
         }
     }
 
@@ -333,7 +354,7 @@ impl Frame<'_> {
                 width,
                 height: line,
             };
-            let shown = self.shortened(text, width, style);
+            let shown = self.shortened_text(text, width, style);
             // Half a number would be a wrong one.
             if style == DETAIL && shown != text {
                 return;
@@ -344,8 +365,8 @@ impl Frame<'_> {
         }
     }
 
-    /// The text, or as much of its start as fits before an ellipsis.
-    fn shortened<'t>(&self, text: &'t str, width: f32, style: TextStyle) -> Cow<'t, str> {
+    /// The text, or as much of its start as fits in `width` before an ellipsis.
+    pub fn shortened_text<'t>(&self, text: &'t str, width: f32, style: TextStyle) -> Cow<'t, str> {
         let metrics = &self.ui.text_metrics;
         // A name can be as long as the system allows, and this runs for every tile.
         let fits = text.len() <= 64 || text.len() <= width as usize;
