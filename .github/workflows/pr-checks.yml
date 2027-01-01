@@ -129,15 +129,22 @@ jobs:
             libx11-6 libx11-xcb1 libxcursor1 libxi6 libxkbcommon-x11-0 \
             fonts-dejavu-core
 
-      # These machines have no graphics card. Their browser brings ANGLE, which draws without one.
-      - name: Find ANGLE
+      # These machines have no graphics card. ANGLE draws without one, through Direct3D. Electron
+      # 43 is the last version that ships it as files of its own.
+      - name: Get ANGLE
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          ELECTRON: "43.10.1"
+          SHA256: ff9986831bf094c492caa2cfc34c0a8a769841f0973866f23f24388b8041c15a
         run: |
-          $angle = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\Edge\Application", "$env:ProgramFiles\Google\Chrome\Application" -Recurse -Filter libEGL.dll -ErrorAction SilentlyContinue |
-            Where-Object { Test-Path (Join-Path $_.DirectoryName libGLESv2.dll) } | Select-Object -First 1
-          if (-not $angle) { throw "No browser with ANGLE found" }
-          "BHOO_ANGLE=$($angle.DirectoryName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          $ErrorActionPreference = "Stop"
+          $zip = "$env:RUNNER_TEMP\electron.zip"
+          curl.exe --fail --silent --show-error --location --retry 5 --output $zip "https://github.com/electron/electron/releases/download/v$env:ELECTRON/electron-v$env:ELECTRON-win32-x64.zip"
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:SHA256) { throw "Electron's checksum doesn't match" }
+          7z e $zip "-o$env:RUNNER_TEMP\angle" libEGL.dll libGLESv2.dll
+          if ($LASTEXITCODE -ne 0) { throw "Could not unpack ANGLE" }
+          "BHOO_ANGLE=$env:RUNNER_TEMP\angle" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
 
       - uses: dtolnay/rust-toolchain@stable
 
